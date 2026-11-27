@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Firebase web apiKey in firebase-config.js only"
+targetRules = ["gcp-api-key", "generic-api-key"]
+condition = "AND"
+paths = ['''(^|/)firebase-config\.js$''']
+regexes = ['''AIza[0-9A-Za-z_-]{35}''']

@@ -1,0 +1,224 @@
+/* 화면: 복호화, 시간 제어, 우측 패널, 현황판 */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+let D, tab = "live", docCat = "백서", docIdx = null, query = "", zoom = 1, fit = true, whole = false, jump = true, lastPanel = 0;
+const cv = $("#cv"), ctx = cv.getContext("2d"), scroller = $("#scroll");
+/* 지도 크기는 조직 데이터에 따라 달라진다 */
+function canvas() { if (cv.width !== W * S || cv.height !== H * S) { cv.width = W * S; cv.height = H * S; } }
+const hm = m => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(Math.floor(m % 60)).padStart(2, "0")}`;
+const kstNow = () => { const d = new Date(Date.now() + 9 * 3600e3); return {m: d.getUTCHours() * 60 + d.getUTCMinutes() + d.getUTCSeconds() / 60, day: d.toISOString().slice(0, 10)}; };
+
+function md(src) {
+  const inline = s => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
+  let out = "", list = false, tb = [];
+  const flushT = () => { if (!tb.length) return; out += '<div class="tw"><table>' + tb.filter(r => !/^[\s|:-]+$/.test(r)).map((r, i) => "<tr>" + r.replace(/^\||\|\s*$/g, "").split("|").map(c => i ? `<td>${inline(c.trim())}</td>` : `<th>${inline(c.trim())}</th>`).join("") + "</tr>").join("") + "</table></div>"; tb = []; };
+  for (const l of src.split("\n")) {
+    if (l.startsWith("|")) { tb.push(l); continue; } flushT();
+    const li = l.match(/^\s*(?:[-*]|\d+\.)\s+(.*)/);
+    if (li) { if (!list) { out += "<ul>"; list = true; } out += `<li>${inline(li[1])}</li>`; continue; }
+    if (list) { out += "</ul>"; list = false; }
+    const h = l.match(/^(#{1,4})\s+(.*)/);
+    if (h) out += `<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`; else if (/^---+$/.test(l)) out += "<hr>"; else if (l.trim()) out += `<p>${inline(l.replace(/^>\s?/, ""))}</p>`;
+  }
+  flushT(); return out + (list ? "</ul>" : "");
+}
+
+/* 책상 팻말과 같은 상태 표시(색·이름) */
+const stateTag = p => { const s = Office.status(p); return `<span class="tag" style="background:${s.color};color:${inkOn(s.color)}">${esc(s.label)}</span>`; };
+const stateLine = p => `${stateTag(p)}${esc((p.state || {}).text || "")}`;
+function personRow(p) {
+  return `<div class="row" data-p="${esc(p.id)}">${stateTag(p)}<b>${esc(p.name)}</b> <span style="color:${COLOR[p.dept]}">■</span> ${esc(p.dept)} · ${esc(p.short || p.role)}<small>${esc((p.state || {}).text || "")}</small></div>`;
+}
+const STAGED = "자리 비움 상태(외출·회의·점심·휴식 등)는 실제 근태 데이터가 없어 시간표에 따라 연출한 것입니다.";
+/* 값이 없는 것(NA)과 계산 결과가 0인 것을 구분한다. 자료가 없으면 0 대신 「확인 필요」 */
+const noData = () => !!D.empty || !D.people.length;
+const UNKNOWN = '<p class="miss">확인 필요</p>';
+const known = html => html || UNKNOWN;
+const decisionsKnown = () => !noData() && D.board.decisionsKnown !== false;
+const topOf = rows => Math.max(1, ...rows.map(r => r[1]));
+const revenue = B => B.goals.revenue.map(([n, v]) => goalBar(n === "현재" ? "현재(계획서 약치)" : n + " 목표", v, topOf(B.goals.revenue), "₩" + v.toLocaleString() + "만")).join("");
+const goalBar = (n, v, max, label) => `<div class="goal"><span>${esc(n)}</span><div class="bar"><i style="width:${Math.min(100, v / max * 100)}%"></i></div><em>${esc(label)}</em></div>`;
+
+function render() {
+  if (!D) return;
+  const el = $("#panel"), P = Office.people, top = el.scrollTop;
+  let h = "";
+  const person = Office.selected && Office.byId[Office.selected];
+  if (tab === "live") {
+    const labels = P.map(p => Office.status(p).label), cnt = (...k) => labels.filter(l => k.includes(l)).length, gone = cnt("퇴근", "출근 전", "휴무");
+    const na = noData(), stat = (v, n) => `<div class="stat"><b>${na ? "—" : v}</b><span>${n}</span></div>`;
+    h += `<h3>지금 사무실 (${hm(Office.minute)}) · 연출</h3><div class="grid">`
+      + stat(cnt("업무", "대기"), "자리 (업무·대기)") + stat(cnt("회의 중", "보고 중", "점검 중"), "회의·보고") + stat(cnt("점심"), "점심")
+      + stat(cnt("카페", "휴식", "화장실", "자리 비움"), "카페·휴식 등") + stat(cnt("외출 중", "외근 중"), "외출·외근") + stat(gone, "퇴근·출근 전")
+      + stat(cnt("출근 중", "복귀 중"), "이동") + stat(`${P.length - gone}`, na ? "사무실 근무" : `사무실 근무 / ${P.length}`) + stat(P.filter(p => (p.works || []).some(w => w.today)).length, "오늘 산출물 인원")
+      + `</div><p class="miss">${na ? "확인 필요: 자료가 없어 숫자를 표시하지 않습니다." : STAGED}</p>`;
+    const day = D.today === kstNow().day ? "오늘" : D.today;
+    const counts = DEPTS.map(d => [d, P.filter(p => p.dept === d).reduce((s, p) => s + (p.works || []).filter(w => w.today).length, 0)]);
+    const most = Math.max(1, ...counts.map(c => c[1]));
+    h += `<h3>부서별 ${esc(day)} 산출물 (파일 수 · 1인 최근 6건까지 집계)</h3>` + known(counts.map(([d, n]) => goalBar(d, n, most, n + "건")).join(""));
+    const notices = D.docs.map((d, i) => ({d, i})).filter(x => x.d.cat === "공지").slice(0, 3);
+    h += `<h3>최근 공지</h3>` + (notices.map(({d, i}) => `<div class="row" data-doc="${i}">${esc(d.title)}<small>${esc(d.day)}</small></div>`).join("") || (na ? UNKNOWN : "<p>공지 없음</p>"));
+    const feed = P.flatMap(p => (p.works || []).filter(w => w.today).map(w => ({p, w}))).sort((a, b) => b.w.time.localeCompare(a.w.time)).slice(0, 25);
+    h += `<h3>${esc(day)} 작업 기록 (파일 수정 시각)</h3>` + (feed.map(x => `<div class="row" data-p="${esc(x.p.id)}"><b>${x.w.time}</b> ${esc(x.p.name)}<small>${esc(x.w.title)}</small></div>`).join("") || (na ? UNKNOWN : "<p>기록 없음</p>"));
+    if (D.meetings.length) h += `<h3>오늘 회의록</h3>` + D.meetings.map(m => `<div class="row"><span class="tag">${esc(m.dept)}</span>${esc(m.title)}</div>`).join("");
+  } else if (tab === "staff") {
+    if (person) {
+      h += `<button data-back>← 전체 직원</button><div class="card" style="margin-top:8px"><div class="who"><canvas id="face" width="96" height="120"></canvas><div><b style="font-size:17px">${esc(person.name)}</b><br>${esc(person.role)}<br><span style="color:${COLOR[person.dept]}">■</span> ${esc(person.dept)}${person.engine ? " · " + esc(person.engine) : ""}</div></div><p style="margin-top:8px" id="pstat">${stateLine(person)}</p><small style="color:var(--sub)">${STAGED}</small></div>`;
+      if (person.job) h += `<h3>맡은 일</h3><div class="card md">${md(person.job)}</div>`;
+      if (person.profile) h += `<h3>프로필 (가상의 전문가 설정)</h3><div class="card md">${md(person.profile)}</div>`;
+      h += `<h3>최근 산출물</h3>` + ((person.works || []).map(w => `<details class="card"><summary>${w.today ? '<span class="tag t">오늘</span>' : ""}${esc(w.day)} · ${esc(w.title)}</summary><div class="md" data-w="${esc(w.h || "")}">${w.text !== undefined || w.open ? md(bodyText(w)) : "불러오는 중…"}</div></details>`).join("") || "<p>아직 기록된 산출물이 없습니다.</p>");
+    } else {
+      h += `<input class="search" placeholder="이름·부서·역할 검색" value="${esc(query)}"><div id="list"></div>`;
+    }
+  } else if (tab === "goal") {
+    const B = D.board;
+    h += `<button class="gold" data-board style="width:100%">📈 큰 현황판 열기</button><h3>월매출 목표 (만 원)</h3>` + known(revenue(B)) + `<div class="row">이번 달 실적(매출 연동) <b>확인 필요</b><small>막대는 계획서의 목표 크기이며 달성률이 아닙니다.</small></div>`;
+    h += `<h3>12개월 차 라인별 목표</h3>` + known(B.goals.lines.map(([n, v]) => goalBar(n, v, topOf(B.goals.lines), "₩" + v.toLocaleString() + "만")).join(""));
+    h += `<h3>출시·콘텐츠 속도 목표</h3>` + known(B.goals.cadence.map(([n, v]) => `<div class="row"><b>${esc(n)}</b> · ${esc(v)}</div>`).join(""));
+    h += `<h3>핵심 지표 (${esc(B.metricsDay || "확인 필요")})</h3>` + known(B.tiles.map(k => `<div class="row">${esc(k.k)} <b>${esc(k.v)}</b><small>${esc(k.s)}</small></div>`).join(""));
+  } else if (tab === "docs") {
+    const cats = [...new Set(D.docs.map(d => d.cat))];
+    if (docIdx !== null) { const d = D.docs[docIdx]; h += `<button data-docback>← 목록</button><h3>${esc(d.cat)} · ${esc(d.day)}</h3><div class="card md">${md(bodyText(d))}</div>`; }
+    else h += `<input class="search" placeholder="모든 문서에서 검색" value="${esc(query)}"><div class="chips">${cats.map(c => `<button data-cat="${esc(c)}" class="${c === docCat ? "on" : ""}">${esc(c)} ${D.docs.filter(d => d.cat === c).length}</button>`).join("")}</div><div id="list"></div>`;
+    if (docIdx === null && noData()) h += UNKNOWN;
+  } else {
+    h += `<h3>CEO 결정 대기 (${decisionsKnown() ? D.board.decisions.length + "건" : "확인 필요"})</h3>` + (decisionsKnown() ? "" : UNKNOWN) + D.board.decisions.map(x => `<div class="row"><span class="tag">${esc(x.no)}</span><b>${esc(x.due.replace(/\*\*/g, ""))}</b> ${esc(x.dept)}<small>${esc(x.item.replace(/\*\*/g, ""))}</small></div>`).join("");
+    const i = D.docs.findIndex(d => d.cat === "일정");
+    h += `<h3>정기 자동 업무</h3>` + known(D.routines.map(r => `<div class="row">${esc(r)}</div>`).join(""));
+    h += `<h3>일정</h3><div class="card md">${i < 0 ? "<p>확인 필요</p>" : md(bodyText(D.docs[i]))}</div>`;
+  }
+  el.innerHTML = h; el.scrollTop = top;
+  /* 산출물 본문은 펼칠 때 받는다 */
+  if (tab === "staff" && person) el.querySelectorAll("details").forEach((d, k) => { const w = person.works[k]; d.open = !!w.open; d.ontoggle = () => { if (d.open !== !!w.open) { w.open = d.open; if (d.open) render(); } }; });
+  list();
+  const face = $("#face"); if (face && person) { const c = face.getContext("2d"); c.imageSmoothingEnabled = false; c.setTransform(2, 0, 0, 2, 0, 0); sprite(c, 24, 57, person.look, {t: 1}); }
+}
+function list() {
+  const box = $("#list"); if (!box) return;
+  const q = query.trim().toLowerCase();
+  if (noData()) box.innerHTML = tab === "staff" ? UNKNOWN : "";
+  else if (tab === "staff") box.innerHTML = Office.people.filter(p => !q || (p.name + p.dept + p.role).toLowerCase().includes(q)).map(personRow).join("") || "<p>결과 없음</p>";
+  else box.innerHTML = D.docs.map((d, i) => ({d, i})).filter(({d}) => q ? (d.title + (d.text || "")).toLowerCase().includes(q) : d.cat === docCat).map(({d, i}) => `<div class="row" data-doc="${i}"><span class="tag">${esc(d.cat)}</span>${esc(d.title)}<small>${esc(d.day)}</small></div>`).join("") || "<p>결과 없음</p>";
+}
+function setTab(t) { tab = t; query = ""; docIdx = null; document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === t)); $("#panel").scrollTop = 0; render(); }
+$("#tabs").onclick = e => { const t = e.target.dataset.t; if (t) { Office.selected = null; setTab(t); } };
+$("#panel").onclick = e => {
+  const q = s => e.target.closest(s);
+  if (q("[data-p]")) { Office.selected = q("[data-p]").dataset.p; setTab("staff"); center(Office.byId[Office.selected]); }
+  else if (q("[data-back]")) { Office.selected = null; render(); }
+  else if (q("[data-cat]")) { docCat = q("[data-cat]").dataset.cat; query = ""; render(); }
+  else if (q("[data-doc]")) { docIdx = +q("[data-doc]").dataset.doc; if (tab !== "docs") { docCat = D.docs[docIdx].cat; tab = "docs"; document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === "docs")); } $("#panel").scrollTop = 0; render(); }
+  else if (q("[data-docback]")) { docIdx = null; render(); }
+  else if (q("[data-board]")) openBoard("일");
+};
+$("#panel").oninput = e => { if (e.target.classList.contains("search")) { query = e.target.value; list(); } };
+
+function bars(vals, labels, color) {
+  const max = Math.max(1, ...vals), w = 600, bw = w / Math.max(1, vals.length);
+  return `<svg viewBox="0 0 ${w} 170" width="100%">${vals.map((v, i) => `<rect x="${i * bw + 4}" y="${140 - v / max * 120}" width="${bw - 8}" height="${v / max * 120}" fill="${color || (i && v < vals[i - 1] ? "#4d8dff" : "#ff5d6c")}"/><text x="${i * bw + bw / 2}" y="${134 - v / max * 120}" text-anchor="middle">${v}</text><text x="${i * bw + bw / 2}" y="158" text-anchor="middle">${esc(labels[i] || "")}</text>`).join("")}</svg>`;
+}
+function openBoard(period) {
+  const B = D.board, el = $("#board"), t = rows => rows.map(r => "<tr>" + r.map(c => `<td>${esc(String(c).replace(/\*\*/g, ""))}</td>`).join("") + "</tr>").join("");
+  const days = B.daily.map((_, i) => i === 0 ? B.dailyRange[0] : i === B.daily.length - 1 ? B.dailyRange[1] : "");
+  let body = "";
+  const none = "<p class=\"miss\">데이터 확인 필요</p>", tbl = (head, rows) => rows.length ? `<table>${head}${t(rows)}</table>` : none;
+  if (period === "일") body = `<div class="box"><h3>일 매출 목표 대비 (실측만)</h3>${B.dailyGoal.length ? `<table><tr><th>타일</th><th>실측</th><th>목표</th><th>달성률</th><th>근거</th></tr>${t(B.dailyGoal)}</table>` : none}</div><div class="box"><h3>Google Play 일별 신규 설치 (최근 14일 · 데이터가 며칠 늦음)</h3>${B.daily.length ? bars(B.daily, days) : none}</div>`;
+  if (period === "월") body = `<div class="box"><h3>월별 신규 설치 (마지막 달은 진행 중)</h3>${B.monthly.length ? bars(B.monthly.map(m => m[1]), B.monthly.map(m => m[0].slice(2).replace("-", "."))) : none}</div><div class="box"><h3>월매출 현재 → 목표</h3>${revenue(B) || none}<p class="miss">월 실적·달성률: 확인 필요 (매출 연동 전)</p><h3 style="margin-top:14px">월간 출시·콘텐츠 목표</h3>${tbl("", B.goals.cadence)}</div>`;
+  if (period === "년") body = `<div class="box"><h3>12개월 파이프라인 · 12개월 차 월매출 ${B.goals.revenue.length ? "₩" + topOf(B.goals.revenue).toLocaleString() + "만" : "확인 필요"}</h3>${B.goals.lines.map(([n, v]) => goalBar(n, v, topOf(B.goals.lines), "₩" + v.toLocaleString() + "만")).join("") || none}<p style="color:var(--sub);margin-top:8px">라인별 실적·연간 달성률: 확인 필요 (매출 연동 전이라 목표만 표시합니다).</p></div><div class="box"><h3>채널 장기 목표</h3>${tbl("", B.goals.channels)}</div>`;
+  el.innerHTML = `<div class="bh"><h1>📈 JOYCE STUDIOS 현황판</h1><span>지표 ${esc(B.metricsDay || "확인 필요")} · 빨강 증가 / 파랑 감소 / 노랑 비교 없음</span><div class="sp"></div>${["일", "월", "년"].map(p => `<button data-per="${p}" class="${p === period ? "on" : ""}">${p} 단위</button>`).join("")}<button data-close class="gold">사무실로 ✕</button></div>
+    ${D.warn ? `<p class="miss">⚠ ${esc(D.warn)}</p>` : ""}<div class="tiles">${B.tiles.length ? "" : none}${B.tiles.map(k => `<div class="tile ${k.tone}"><span>${esc(k.k)}</span><b>${esc(k.v)}</b><span>${esc(k.s)}</span></div>`).join("")}</div><div class="boxes">${body}
+    <div class="box"><h3>CEO 결정 대기 상위 12건</h3>${!decisionsKnown() ? none : B.decisions.length ? `<table><tr><th>번호</th><th>기한</th><th>부서</th><th>항목</th></tr>${t(B.decisions.slice(0, 12).map(x => [x.no, x.due, x.dept, x.item]))}</table>` : "<p>대기 0건</p>"}</div></div>`;
+  el.hidden = false;
+}
+$("#board").onclick = e => { if (e.target.dataset.per) openBoard(e.target.dataset.per); if ("close" in e.target.dataset) $("#board").hidden = true; };
+$("#bBoard").onclick = () => D && openBoard("일");
+addEventListener("keydown", e => { if (e.key === "Escape") $("#board").hidden = true; });
+
+/* 시간·확대·선택 */
+function mode(live) { Office.live = live; $("#bLive").classList.toggle("on", live); $("#bDemo").classList.toggle("on", !live); jump = true; }
+$("#bLive").onclick = () => { Office.paused = false; $("#bPause").textContent = "⏸"; mode(true); };
+$("#bDemo").onclick = () => { mode(false); Office.minute = 500; };
+$("#slider").oninput = e => { mode(false); Office.minute = +e.target.value; };
+$("#bPause").onclick = () => { Office.paused = !Office.paused; if (Office.paused && Office.live) mode(false); $("#bPause").textContent = Office.paused ? "▶" : "⏸"; };
+function size() {
+  /* 기본 배율은 책상 명패(7.5~8.5px)가 읽히는 크기. 사무실 전체는 「전체」 버튼 */
+  if (fit) zoom = innerWidth < 860 ? 1.25 : Math.max(1.05, scroller.clientWidth / W);
+  if (whole) zoom = Math.min(scroller.clientWidth / W, scroller.clientHeight / H);
+  cv.style.imageRendering = zoom < S ? "auto" : "pixelated";
+  $("#zFit").textContent = whole ? "채우기" : "전체";
+  cv.style.width = W * zoom + "px"; cv.style.height = H * zoom + "px";
+}
+/* 화면 위의 점(cx, cy)을 고정한 채 확대·축소 */
+function zoomTo(z, cx = scroller.clientWidth / 2, cy = scroller.clientHeight / 2) {
+  const r = cv.getBoundingClientRect(), s = scroller.getBoundingClientRect(), mx = (s.left + cx - r.left) / zoom, my = (s.top + cy - r.top) / zoom;
+  fit = whole = false; zoom = Math.min(3, Math.max(Math.min(.5, scroller.clientWidth / W, scroller.clientHeight / H), z)); size();
+  const n = cv.getBoundingClientRect(); scroller.scrollLeft += n.left + mx * zoom - s.left - cx; scroller.scrollTop += n.top + my * zoom - s.top - cy;
+}
+$("#zIn").onclick = () => zoomTo(zoom * 1.3);
+$("#zOut").onclick = () => zoomTo(zoom / 1.3);
+$("#zFit").onclick = () => { whole = !whole; fit = !whole; size(); };
+let pinch = null;
+const span = e => { const [a, b] = e.touches, s = scroller.getBoundingClientRect(); return {d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), x: (a.clientX + b.clientX) / 2 - s.left, y: (a.clientY + b.clientY) / 2 - s.top}; };
+scroller.addEventListener("touchstart", e => { if (e.touches.length === 2) pinch = {d: span(e).d, z: zoom}; }, {passive: true});
+scroller.addEventListener("touchmove", e => { if (!pinch || e.touches.length !== 2) return; e.preventDefault(); const n = span(e); zoomTo(pinch.z * n.d / Math.max(1, pinch.d), n.x, n.y); }, {passive: false});
+scroller.addEventListener("touchend", e => { if (e.touches.length < 2) pinch = null; });
+addEventListener("resize", size);
+function center(p) { if (!p) return; const [x, y] = p.hidden || p.path.length ? p.seat : [p.x, p.y]; scroller.scrollTo({left: x * zoom - scroller.clientWidth / 2, top: y * zoom - scroller.clientHeight / 2, behavior: "smooth"}); }
+let drag = null;
+scroller.onpointerdown = e => { if (e.pointerType === "mouse") drag = {x: e.clientX, y: e.clientY, l: scroller.scrollLeft, t: scroller.scrollTop, moved: false}; };
+addEventListener("pointermove", e => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.abs(dx) + Math.abs(dy) > 5) { drag.moved = true; scroller.classList.add("drag"); scroller.scrollLeft = drag.l - dx; scroller.scrollTop = drag.t - dy; } });
+addEventListener("pointerup", () => { setTimeout(() => drag = null); scroller.classList.remove("drag"); });
+cv.onclick = e => {
+  if (drag && drag.moved) return;
+  const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) / zoom, y = (e.clientY - r.top) / zoom;
+  const near = Math.max(14, 20 / zoom);
+  /* 명패를 누르면 그 자리 주인, 캐릭터를 누르면 그 사람 */
+  const hit = Office.people.find(p => Math.abs(p.seat[0] - x) < 30 && y > p.seat[1] + 7 && y < p.seat[1] + 29)
+    || Office.people.filter(p => !p.hidden && !(p.slot && p.slot.key === "stall") && Math.abs(p.x - x) < near && y > p.y - 46 && y < p.y + 8).sort((a, b) => Math.hypot(a.x - x, a.y - 22 - y) - Math.hypot(b.x - x, b.y - 22 - y))[0];
+  if (hit) { Office.selected = hit.id; setTab("staff"); if (innerWidth < 860) $("aside").scrollIntoView({behavior: "smooth"}); }
+  else if (x > TV.x && x < TV.x + TV.w && y > TV.y && y < TV.y + TV.h) openBoard("일");
+};
+
+/* 읽던 문서를 새 자료에서 찾는다. 분류·제목이 같은 문서가 여럿이면 본문이 같은 것, 없으면 날짜가 같은 것, 그다음 같은 순번 */
+function sameDoc(old, i, docs) {
+  const o = old[i], alike = d => d.cat === o.cat && d.title === o.title, c = docs.map((d, k) => ({d, k})).filter(x => alike(x.d));
+  const hit = c.find(x => x.d.text === o.text && x.d.day === o.day) || c.find(x => x.d.day === o.day && c.filter(y => y.d.day === o.day).length === 1) || c[Math.min(old.slice(0, i).filter(alike).length, c.length - 1)];
+  return hit ? hit.k : null;
+}
+/* 본문은 필요할 때 받는 판(로그인)과 처음부터 있는 판(로컬)이 같은 화면을 쓴다 */
+const bodyText = item => {
+  if (item.text !== undefined) return item.text;
+  if (!item.loading) { item.loading = true; window.OfficeSource.text(item.h).then(t => { item.text = t; render(); }).catch(() => { item.text = "확인 필요: 본문을 읽지 못했습니다."; render(); }); }
+  return "불러오는 중…";
+};
+function apply(data) {
+  const next = docIdx === null || !D ? null : sameDoc(D.docs, docIdx, data.docs);
+  D = data; docIdx = next;
+  if (Office.load(data)) { jump = true; canvas(); size(); }
+  if (Office.selected && !Office.byId[Office.selected]) Office.selected = null;
+  $("#warn").textContent = data.warn ? "⚠ " + data.warn : ""; $("#warn").hidden = !data.warn;
+  $("#built").textContent = "자료 기준 " + data.built;
+  const items = data.board.tiles.map(k => `<span><b>${esc(k.k)}</b>${esc(k.v)}</span>`).concat(data.board.decisions.slice(0, 6).map(x => `<span><b>결정 ${esc(x.no)}</b>${esc(x.due)} ${esc(x.item.replace(/\*\*/g, "").slice(0, 40))}</span>`));
+  $("#tickerIn").innerHTML = items.join("").replace(/\*\*/g, "") || "<span><b>지표</b>확인 필요</span>";
+  $("#stale").hidden = data.today === kstNow().day;
+}
+/* 첫 자료를 받은 뒤 한 번 호출. 자료를 읽는 방법은 source(로컬 파일 / 로그인)가 정한다 */
+function boot(data, wantBoard) {
+  apply(data);
+  const now = kstNow();
+  if (now.m < 510 || now.m > 1140) { mode(false); Office.minute = 570; } else Office.minute = now.m;
+  Office.update(0, true); jump = false; size(); render();
+  if (wantBoard) openBoard("일");
+  let last = performance.now(), prevMin = Office.minute;
+  (function frame(ts) {
+    const dt = Math.min(.1, Math.max(0, (ts - last) / 1000)); last = ts;
+    if (Office.live) Office.minute = kstNow().m; else if (!Office.paused) { Office.minute += dt * .9; if (Office.minute > 1300) Office.minute = 480; }
+    if (Math.abs(Office.minute - prevMin) > 4) jump = true; prevMin = Office.minute;
+    Office.update(Office.paused ? 0 : dt, jump); jump = false;
+    draw(ctx, ts / 1000);
+    $("#clock").textContent = hm(Office.minute); if (!Office.live || ts - lastPanel > 900) $("#slider").value = Math.floor(Office.minute);
+    const m = Office.minute; $("#phase").textContent = (Office.live ? "실시간 · " : "시연 · ") + (m < 500 ? "출근 전" : m < 560 ? "출근 시간" : m < 710 ? "오전 업무" : m < 800 ? "점심 시간" : m < 1075 ? "오후 업무" : m < 1150 ? "퇴근 시간" : "야간");
+    if (ts - lastPanel > 4000) { lastPanel = ts; if (tab === "live") render(); else if (tab === "staff" && !Office.selected) list(); else if (tab === "staff" && $("#pstat")) $("#pstat").innerHTML = stateLine(Office.byId[Office.selected]); }
+    requestAnimationFrame(frame);
+  })(last);
+}
