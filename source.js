@@ -23,16 +23,23 @@ async function leave(msg) {
   if (msg) sessionStorage.setItem("office-msg", msg);
   location.reload();
 }
-window.OfficeSource = {text: async h => { const s = await getDoc(doc(db, "texts", h)); if (!s.exists()) throw new Error("none"); return (await unzip(s.data().gz)).text(); }};
+/* 본문 ID는 내용 해시라 바뀌지 않는다: 받은 것은 메모리에 두고 갱신 뒤에도 다시 읽지 않는다 */
+const seen = new Map();
+window.OfficeSource = {text: async h => {
+  if (!seen.has(h)) { const s = await getDoc(doc(db, "texts", h)); if (!s.exists()) throw new Error("none"); seen.set(h, await (await unzip(s.data().gz)).text()); }
+  return seen.get(h);
+}};
 
 function listen() {
   const parts = {};
+  if (!started) { gate("자료를 불러오는 중…"); q("#bLogin").hidden = true; }
   stop = onSnapshot(collection(db, "office"), async snap => {
     for (const c of snap.docChanges()) if (c.type !== "removed") parts[c.doc.id] = await (await unzip(c.doc.data().gz)).json();
     const {org, board, index} = parts;
-    if (!org || !board || !index) return;
+    if (!org || !board || !index) { if (!snap.metadata.fromCache) gate("확인 필요: 올라온 자료가 없습니다."); return; }
     const data = {headcount: org.headcount, depts: org.depts, ceoDepts: org.ceoDepts, ...board, today: index.today, built: index.built, warn: index.warn, empty: index.empty,
       docs: index.docs.map(d => ({...d})), people: org.people.map(p => ({...p, works: (index.works[p.id] || []).map(w => ({...w}))}))};
+    for (const item of data.docs.concat(data.people.flatMap(p => p.works))) if (seen.has(item.h)) item.text = seen.get(item.h);
     const day = data.docs.find(d => d.cat === "일정");
     if (day) day.text = await window.OfficeSource.text(day.h).catch(() => "확인 필요");
     q("#gate").hidden = true;
@@ -54,4 +61,5 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) timer = setTimeout(() => { if (stop) { stop(); stop = null; } }, 300000);
   else if (!stop && auth.currentUser) listen();
 });
-onAuthStateChanged(auth, user => { if (user) { if (!stop) listen(); } else gate(note || "허용된 Google 계정으로 로그인해 주세요."); });
+onAuthStateChanged(auth, user => { if (user) { if (!stop) listen(); } else { q("#bLogin").hidden = false; gate(note || "허용된 Google 계정으로 로그인해 주세요."); } });
+window.officeReady = true;

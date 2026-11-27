@@ -111,7 +111,7 @@ const Office = {
   },
   /* 시간표: 같은 날·같은 사람·같은 시각이면 항상 같은 행동 */
   plan(p, m) {
-    const day = this.data.today, seed = day + p.id;
+    const day = this.day || this.data.today, seed = day + p.id;
     const dow = new Date(day + "T12:00:00+09:00").getUTCDay(), weekend = dow === 0 || dow === 6;
     const late = CEO_DEPTS.includes(p.dept) || p.kind === "ceo" || p.kind === "sec";
     const come = 500 + Math.floor(rnd(seed, "in") * 55) + (p.kind === "sec" ? -25 : 0);
@@ -230,7 +230,7 @@ function look(p) {
     accent: pick(["#fff", "#222a44", "#ffd166", "#9ee6cf"], s, 6), item: Math.floor(rnd(s, 7) * 5)};
   if (p.kind === "ceo") Object.assign(l, {shirt: "#1f2a44", tie: "#ffcf5c", style: 1, glasses: true, crown: true});
   if (p.kind === "coo") Object.assign(l, {shirt: "#5b2a50", tie: "#ffd9ec", style: 3, hair: "#2a1b1b", glasses: false, crown: true});
-  if (p.kind === "sec") Object.assign(l, {shirt: "#b8446b", style: 4, clip: true});
+  if (p.kind === "sec") Object.assign(l, {shirt: "#b8446b", style: 3, hair: "#3b2a20", clip: true, glasses: false, skirt: "#4a2440", ribbon: "#ffcf5c", female: true});
   return l;
 }
 function px(c, x, y, w, h, col) { c.fillStyle = col; c.fillRect(Math.round(x), Math.round(y), w, h); }

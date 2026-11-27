@@ -14,6 +14,7 @@ function sprite(c, x, y, l, o = {}) {
   ink(c, x - 7, by, 14, 16, l.shirt); px(c, x + 3, by, 4, 16, "#00000026"); px(c, x - 7, by + 13, 14, 3, "#00000033");
   const key = o.typing ? Math.floor(o.t * 5 + x) % 2 : 0;
   px(c, x - 10, by + 11 + swing - key * 2, 3, 3, l.skin); px(c, x + 7, by + 11 - swing - (o.typing ? (1 - key) * 2 : 0), 3, 3, l.skin);
+  if (l.skirt && !sit) { ink(c, x - 8, by + 14, 16, 6, l.skirt); px(c, x - 10, by + 18, 20, 3, l.skirt); }
   if (l.tie) { px(c, x - 3, by, 6, 3, "#fff"); px(c, x - 1, by + 2, 2, 9, l.tie); } else { px(c, x - 3, by, 6, 2, l.accent); px(c, x - 1, by + 2, 2, 2, l.accent); }
   const hy = by - 14;
   ink(c, x - 7, hy, 14, 14, l.skin); px(c, x + 4, hy + 3, 3, 11, "#0000001c");
@@ -31,6 +32,8 @@ function sprite(c, x, y, l, o = {}) {
   if (o.talk && Math.floor(o.t * 6) % 2) px(c, x - 1, hy + 11, 2, 2, "#8a3b3b"); else px(c, x - 1, hy + 11, 3, 1, "#a8564a");
   if (l.phones) { px(c, x - 9, hy + 4, 3, 6, "#ffcf5c"); px(c, x + 6, hy + 4, 3, 6, "#ffcf5c"); px(c, x - 7, hy - 4, 14, 2, "#ffcf5c"); }
   if (l.clip) { ink(c, x + 8, by + 6, 6, 9, "#f4f1e8"); px(c, x + 9, by + 8, 4, 1, "#555"); px(c, x + 9, by + 11, 4, 1, "#555"); }
+  if (l.female) { [x - 4, x + 2].forEach(ex => px(c, ex - 1, hy + 5, 4, 1, INK)); px(c, x - 2, hy + 11, 4, 1, "#d6455f"); }
+  if (l.ribbon) { px(c, x + 3, hy - 4, 3, 4, l.ribbon); px(c, x + 8, hy - 4, 3, 4, l.ribbon); px(c, x + 6, hy - 3, 2, 2, "#c98a1d"); }
   if (l.crown) { px(c, x - 5, hy - 10, 10, 4, "#ffcf5c"); [-5, -1, 3].forEach(i => px(c, x + i, hy - 13, 2, 3, "#ffcf5c")); }
 }
 /* 손에 든 것·자세 */
