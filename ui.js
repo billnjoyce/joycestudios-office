@@ -1,7 +1,7 @@
 /* 화면: 복호화, 시간 제어, 우측 패널, 현황판 */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-let evSel = null, evKind = "", D, tab = "live", docCat = "백서", docIdx = null, query = "", zoom = 1, fit = true, whole = false, jump = true, lastPanel = 0;
+let pickDay = "", pickMonth = false, pickItem = null, evSel = null, evKind = "", D, tab = "live", docCat = "백서", docIdx = null, query = "", zoom = 1, fit = true, whole = false, jump = true, lastPanel = 0;
 /* 배포 버전·빌드 시각(빌드가 만든 version.js 값만) */
 $("#ver").textContent = window.OFFICE_BUILD ? `v ${window.OFFICE_BUILD.ver} · 빌드 ${window.OFFICE_BUILD.at}` : "버전 확인 필요";
 const cv = $("#cv"), ctx = cv.getContext("2d"), scroller = $("#scroll");
@@ -102,6 +102,14 @@ function render() {
     h += `<h3>12개월 차 라인별 목표</h3>` + known(B.goals.lines.map(([n, v]) => goalBar(n, v, topOf(B.goals.lines), "₩" + v.toLocaleString() + "만")).join(""));
     h += `<h3>출시·콘텐츠 속도 목표</h3>` + known(B.goals.cadence.map(([n, v]) => `<div class="row"><b>${esc(n)}</b> · ${esc(v)}</div>`).join(""));
     h += `<h3>핵심 지표 (${esc(B.metricsDay || "확인 필요")})</h3>` + known(B.tiles.map(k => `<div class="row">${esc(k.k)} <b>${esc(k.v)}</b><small>${esc(k.s)}</small></div>`).join(""));
+  } else if (tab === "past") {
+    const H = D.history || [], day = pickDay || D.today;
+    if (pickItem !== null && H[pickItem]) { const x = H[pickItem]; h += `<button data-pastback>← 기록 목록</button><h3>${esc(x.kind)} · ${esc(x.date)} · ${esc(x.who)}</h3><p><b>${esc(x.title)}</b><br><small><code>${esc(x.path || "")}</code></small></p><div class="card md">${md(bodyText(x))}</div>`; }
+    else {
+      const found = H.map((x, i) => ({x, i})).filter(({x}) => pickMonth ? x.date.slice(0, 7) === day.slice(0, 7) : x.date === day);
+      h += `<h3>날짜별 기록 (자료 기준 ${esc(D.built)})</h3><input type="date" class="pick" aria-label="날짜 선택" value="${esc(day)}"><div class="chips"><button data-span="day" class="${pickMonth ? "" : "on"}">하루</button><button data-span="month" class="${pickMonth ? "on" : ""}">${+day.slice(5, 7)}월 전체</button></div>`;
+      h += noData() ? UNKNOWN : ["회의", "업무", "보고"].map(k => { const rows = found.filter(r => r.x.kind === k); return `<h3>${k} ${rows.length}건</h3>` + (rows.map(({x, i}) => `<div class="row" data-past="${i}">${esc(x.title)}<small>${esc(x.date)} · ${esc(x.who)}</small></div>`).join("") || "<p>기록 없음</p>"); }).join("") + `<p style="color:var(--sub)">최근 60일, 최대 400건의 파일 기록입니다.</p>`;
+    }
   } else if (tab === "docs") {
     const cats = [...new Set(D.docs.map(d => d.cat))];
     if (docIdx !== null) { const d = D.docs[docIdx]; h += `<button data-docback>← 목록</button><h3>${esc(d.cat)} · ${esc(d.day)}</h3><div class="card md">${md(bodyText(d))}</div>`; }
@@ -126,11 +134,14 @@ function list() {
   else if (tab === "staff") box.innerHTML = Office.people.filter(p => !q || (p.name + p.dept + p.role).toLowerCase().includes(q)).map(personRow).join("") || "<p>결과 없음</p>";
   else box.innerHTML = D.docs.map((d, i) => ({d, i})).filter(({d}) => q ? (d.title + (d.text || "")).toLowerCase().includes(q) : d.cat === docCat).map(({d, i}) => `<div class="row" data-doc="${i}"><span class="tag">${esc(d.cat)}</span>${esc(d.title)}<small>${esc(d.day)}</small></div>`).join("") || "<p>결과 없음</p>";
 }
-function setTab(t) { tab = t; query = ""; docIdx = null; evSel = null; document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === t)); $("#panel").scrollTop = 0; render(); }
+function setTab(t) { tab = t; query = ""; docIdx = null; evSel = null; pickItem = null; document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === t)); $("#panel").scrollTop = 0; render(); }
 $("#tabs").onclick = e => { const t = e.target.dataset.t; if (t) { Office.selected = null; setTab(t); } };
 $("#panel").onclick = e => {
   const q = s => e.target.closest(s);
   if (q("[data-p]")) { Office.selected = q("[data-p]").dataset.p; setTab("staff"); center(Office.byId[Office.selected]); }
+  else if (q("[data-past]")) { pickItem = +q("[data-past]").dataset.past; $("#panel").scrollTop = 0; render(); }
+  else if (q("[data-pastback]")) { pickItem = null; render(); }
+  else if (q("[data-span]")) { pickMonth = q("[data-span]").dataset.span === "month"; render(); }
   else if (q("[data-evkind]")) { const k = q("[data-evkind]").dataset.evkind; evKind = evKind === k ? "" : k; render(); }
   else if (q("[data-ev]")) { evSel = +q("[data-ev]").dataset.ev; $("#panel").scrollTop = 0; render(); }
   else if (q("[data-evback]")) { evSel = null; render(); }
@@ -140,6 +151,7 @@ $("#panel").onclick = e => {
   else if (q("[data-docback]")) { docIdx = null; render(); }
   else if (q("[data-board]")) openBoard("일");
 };
+$("#panel").onchange = e => { if (e.target.classList.contains("pick") && e.target.value) { pickDay = e.target.value; pickItem = null; render(); } };
 $("#panel").oninput = e => { if (e.target.classList.contains("search")) { query = e.target.value; list(); } };
 
 function bars(vals, labels, color) {
@@ -229,7 +241,7 @@ const bodyText = item => {
 };
 function apply(data) {
   const next = docIdx === null || !D ? null : sameDoc(D.docs, docIdx, data.docs);
-  D = data; docIdx = next; evSel = null; D.events = D.events || [];
+  D = data; docIdx = next; evSel = null; pickItem = null; D.events = D.events || [];
   if (Office.load(data)) { jump = true; canvas(); size(); }
   if (Office.selected && !Office.byId[Office.selected]) Office.selected = null;
   $("#warn").textContent = data.warn ? "⚠ " + data.warn : ""; $("#warn").hidden = !data.warn;

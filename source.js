@@ -38,8 +38,8 @@ function listen() {
     const {org, board, index} = parts;
     if (!org || !board || !index) { if (!snap.metadata.fromCache) gate("확인 필요: 올라온 자료가 없습니다."); return; }
     const data = {headcount: org.headcount, depts: org.depts, ceoDepts: org.ceoDepts, ...board, today: index.today, built: index.built, warn: index.warn, empty: index.empty,
-      docs: index.docs.map(d => ({...d})), people: org.people.map(p => ({...p, works: (index.works[p.id] || []).map(w => ({...w}))}))};
-    for (const item of data.docs.concat(data.people.flatMap(p => p.works))) if (seen.has(item.h)) item.text = seen.get(item.h);
+      docs: index.docs.map(d => ({...d})), history: (index.history || []).map(d => ({...d})), people: org.people.map(p => ({...p, works: (index.works[p.id] || []).map(w => ({...w}))}))};
+    for (const item of data.docs.concat(data.history, data.people.flatMap(p => p.works))) if (seen.has(item.h)) item.text = seen.get(item.h);
     const day = data.docs.find(d => d.cat === "일정");
     if (day) day.text = await window.OfficeSource.text(day.h).catch(() => "확인 필요");
     q("#gate").hidden = true;
