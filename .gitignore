@@ -1,0 +1,7 @@
+.DS_Store
+*.enc
+data.ver
+office_secret.txt
+*.key
+.env*
+service-account*.json
