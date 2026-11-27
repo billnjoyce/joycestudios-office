@@ -7,9 +7,7 @@
   <div class="logo"><i></i><b>JOYCE STUDIOS</b><span>OFFICE</span></div>
   <div class="clock"><b id="clock">--:--</b><span id="phase">불러오는 중</span></div>
   <div class="ctl">
-    <button id="bLive" class="on">실시간</button><button id="bDemo">하루 돌려보기</button>
-    <input id="slider" type="range" min="420" max="1320" step="1" aria-label="시간 이동">
-    <button id="bPause" title="일시정지">⏸</button>
+    <button id="bLight" title="사무실 조명">💡 자동</button>
     <button id="bBoard" class="gold">📈 현황판</button>
   </div>
 </header>
@@ -19,7 +17,7 @@
   <section id="stage">
     <div id="scroll"><canvas id="cv"></canvas></div>
     <div class="zoom"><button id="zOut">－</button><button id="zFit">전체</button><button id="zIn">＋</button></div>
-    <div class="note">움직임과 자리 비움 팻말은 시간표에 따른 연출이고(실제 근태 아님), 업무·문서·숫자는 회사 파일 기준입니다 · <span id="built"></span> <b id="warn" hidden></b> <b id="stale" hidden>· ⚠ 오늘 자료가 아닙니다</b> <button id="bForget" title="로그아웃">로그아웃</button></div>
+    <div class="note">표시는 채팅 활동 시각·회의록·산출물 파일 기록 기준입니다(근거 없는 상태는 표시하지 않음) · <span id="built"></span> <b id="warn" hidden></b> <b id="stale" hidden>· ⚠ 오늘 자료가 아닙니다</b> <button id="bForget" title="로그아웃">로그아웃</button></div>
   </section>
   <aside>
     <nav id="tabs"><button data-t="live" class="on">현황</button><button data-t="staff">직원</button><button data-t="goal">목표</button><button data-t="docs">문서</button><button data-t="plan">일정·결정</button><button data-t="past">기록</button></nav>
@@ -27,6 +25,7 @@
   </aside>
 </main>
 <div id="board" hidden></div>
+<div id="lights" hidden></div>
 <div id="gate"><div><h2>🔒 Joyce Studios 오피스</h2><p id="gateMsg">확인 중…</p><p><button id="bLogin" class="gold">Google로 로그인</button></p></div></div>
 <script src="version.js"></script><script src="office.js"></script><script src="sprites.js"></script><script src="ui.js"></script><script type="module" src="source.js"></script>
 </body></html>

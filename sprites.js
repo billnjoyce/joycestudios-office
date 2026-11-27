@@ -34,7 +34,30 @@ function sprite(c, x, y, l, o = {}) {
   if (l.clip) { ink(c, x + 8, by + 6, 6, 9, "#f4f1e8"); px(c, x + 9, by + 8, 4, 1, "#555"); px(c, x + 9, by + 11, 4, 1, "#555"); }
   if (l.female) { [x - 4, x + 2].forEach(ex => px(c, ex - 1, hy + 5, 4, 1, INK)); px(c, x - 2, hy + 11, 4, 1, "#d6455f"); }
   if (l.ribbon) { px(c, x + 3, hy - 4, 3, 4, l.ribbon); px(c, x + 8, hy - 4, 3, 4, l.ribbon); px(c, x + 6, hy - 3, 2, 2, "#c98a1d"); }
+  if (l.beauty) beauty(c, x, hy, by, l, blink, sit);
   if (l.crown) { px(c, x - 5, hy - 10, 10, 4, "#ffcf5c"); [-5, -1, 3].forEach(i => px(c, x + i, hy - 13, 2, 3, "#ffcf5c")); }
+}
+/* 비서실장·COO: 머리 모양·음영·눈·옷·장신구를 따로 그린다(자체 제작). COO=긴 웨이브+정장+진주, 비서=높이 묶은 머리+리본+카디건 */
+function beauty(c, x, hy, by, l, blink, sit) {
+  const H = l.hair, L = l.hairLight, coo = l.beauty === "coo";
+  /* 앞머리와 윤기 */
+  px(c, x - 8, hy - 4, 16, 5, H); px(c, x - 7, hy - 5, 14, 1, INK); px(c, x - 7, hy + 1, 5, 2, H); px(c, x + 3, hy + 1, 4, 2, H); px(c, x - 2, hy + 1, 3, 1, H);
+  px(c, x - 5, hy - 3, 6, 1, L); px(c, x - 6, hy - 2, 2, 1, L); px(c, x + 2, hy - 2, 3, 1, L);
+  if (coo) { /* 어깨 아래로 흐르는 웨이브 */
+    [[-10, 0, 3, 8], [-11, 8, 4, 6], [-10, 14, 4, 5], [-12, 17, 3, 3], [7, 0, 3, 8], [7, 8, 4, 6], [6, 14, 4, 5], [9, 17, 3, 3]].forEach(([dx, dy, w, h]) => { px(c, x + dx, hy + dy, w, h, H); px(c, x + dx + 1, hy + dy + 1, 1, Math.max(1, h - 3), L); });
+  } else { /* 높이 묶은 머리와 리본 */
+    px(c, x - 9, hy, 2, 11, H); px(c, x + 7, hy, 2, 9, H); px(c, x + 6, hy - 6, 6, 6, H); px(c, x + 10, hy - 3, 4, 9, H); px(c, x + 11, hy + 5, 3, 6, H); px(c, x + 11, hy - 1, 1, 8, L);
+    px(c, x + 4, hy - 7, 3, 4, "#ff5d8f"); px(c, x + 10, hy - 8, 3, 4, "#ff5d8f"); px(c, x + 7, hy - 6, 3, 3, "#c9336a");
+  }
+  /* 눈: 속눈썹·눈동자 빛, 볼, 입술 */
+  px(c, x - 5, hy + 5, 4, 5, l.skin); px(c, x + 1, hy + 5, 4, 5, l.skin);
+  [x - 5, x + 1].forEach((ex, i) => { px(c, ex, hy + (blink ? 8 : 5), 4, 1, INK); px(c, ex + (i ? 3 : 0), hy + 4, 1, 1, INK); if (!blink) { px(c, ex + 1, hy + 6, 2, 3, coo ? "#4a2a55" : "#5a3418"); px(c, ex + 1, hy + 6, 1, 1, "#fff"); } });
+  px(c, x - 6, hy + 10, 2, 1, "#ff8fa3"); px(c, x + 4, hy + 10, 2, 1, "#ff8fa3"); px(c, x - 2, hy + 11, 4, 1, coo ? "#b3243f" : "#e0527a"); px(c, x - 1, hy + 12, 2, 1, coo ? "#d8546b" : "#f28aa6");
+  /* 옷과 장신구 */
+  px(c, x - 4, by, 8, 2, l.accent);
+  if (coo) { px(c, x - 3, by + 2, 1, 5, "#ffd9ec"); px(c, x + 2, by + 2, 1, 5, "#ffd9ec"); [-3, -1, 1].forEach(i => px(c, x + i, by + 2, 1, 1, "#fff")); px(c, x - 1, by + 8, 2, 2, "#ffcf5c"); px(c, x - 8, hy + 10, 1, 2, "#fff"); px(c, x + 7, hy + 10, 1, 2, "#fff"); }
+  else { px(c, x - 2, by + 2, 4, 2, "#ff5d8f"); px(c, x - 1, by + 4, 2, 3, "#ff5d8f"); px(c, x - 1, by + 9, 1, 1, "#fff"); px(c, x - 1, by + 12, 1, 1, "#fff"); px(c, x + 6, hy + 10, 1, 2, "#ffcf5c"); }
+  if (!sit) px(c, x - 9, by + 20, 18, 1, "#ffffff2e");
 }
 /* 손에 든 것·자세 */
 function pose(c, p, act, t, sit) {

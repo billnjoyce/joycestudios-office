@@ -35,9 +35,11 @@ function listen() {
   if (!started) { gate("자료를 불러오는 중…"); q("#bLogin").hidden = true; }
   stop = onSnapshot(collection(db, "office"), async snap => {
     for (const c of snap.docChanges()) if (c.type !== "removed") parts[c.doc.id] = await (await unzip(c.doc.data().gz)).json();
-    const {org, board, index} = parts;
+    const {org, board, index, presence} = parts;
+    /* 근무 상태만 바뀌면 보던 화면은 그대로 두고 상태만 갱신 */
+    if (started && snap.docChanges().every(c => c.doc.id === "presence")) { if (D) { D.presence = presence; render(); } return; }
     if (!org || !board || !index) { if (!snap.metadata.fromCache) gate("확인 필요: 올라온 자료가 없습니다."); return; }
-    const data = {headcount: org.headcount, depts: org.depts, ceoDepts: org.ceoDepts, ...board, today: index.today, built: index.built, warn: index.warn, empty: index.empty,
+    const data = {presence: presence || null, headcount: org.headcount, depts: org.depts, ceoDepts: org.ceoDepts, ...board, today: index.today, built: index.built, warn: index.warn, empty: index.empty,
       docs: index.docs.map(d => ({...d})), history: (index.history || []).map(d => ({...d})), people: org.people.map(p => ({...p, works: (index.works[p.id] || []).map(w => ({...w}))}))};
     for (const item of data.docs.concat(data.history, data.people.flatMap(p => p.works))) if (seen.has(item.h)) item.text = seen.get(item.h);
     const day = data.docs.find(d => d.cat === "일정");

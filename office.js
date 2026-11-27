@@ -1,4 +1,4 @@
-/* Joyce Studios 도트 오피스 — 지도·캐릭터·시간표·그리기 (자체 제작 그래픽) */
+/* Joyce Studios 도트 오피스 — 지도·캐릭터·근무 상태·그리기 (자체 제작 그래픽) */
 const S = 2, AX = 640, PER_BAND = 7, SIDE = 3;
 let W = 1480, H = 1144, CORR = [], DEPTS = [], CEO_DEPTS = [], TV = {x: 300, y: 561, w: 200, h: 22}, DOOR = [0, 0], LAYOUT = null;
 const COLOR = {"경영진": "#2f3542", "비서실": "#b8446b"};
@@ -70,16 +70,7 @@ function layout(depts, people, ceoDepts = []) {
 }
 const OVERFLOW = {dining: ["cafeSeat"], cafeSeat: ["cafeQ"], meet: ["meet2"], meet2: ["meet"], snack: ["stretch", "nap"], stretch: ["snack", "nap"], nap: ["stretch"]};
 /* 자리를 비운 상태의 이름과 색 (책상 팻말·우측 패널 공통) */
-const TAGS = {"외출 중": "#8e5bd6", "외근 중": "#c0662b", "회의 중": "#c23b55", "점심": "#d1901c", "휴식": "#2f8f6b", "화장실": "#3a7bd5", "카페": "#8a5a3c", "퇴근": "#4a5066", "출근 전": "#5f6678", "휴무": "#5f6678", "출근 중": "#2a8c9c", "자리 비움": "#6d7a3a", "보고 중": "#b8446b", "점검 중": "#b8446b", "복귀 중": "#2a8c9c"};
-/* 생활 연출: [칸, 팻말, 설명] */
-const LIFE = {
-  cafe: ["cafeQ", "카페", "카페에서 커피 주문"], wc: ["stall", "화장실", "화장실"], water: ["water", "자리 비움", "정수기에서 물 받기"], print: ["print", "자리 비움", "프린터에서 출력물 찾기"],
-  parcel: ["parcel", "자리 비움", "택배 확인"], wb: ["wb", "자리 비움", "화이트보드 앞 토론"], plant: ["plant", "자리 비움", "화분에 물 주기"], snack: ["snack", "휴식", "간식 먹기"],
-  stretch: ["stretch", "휴식", "스트레칭"], nap: ["nap", "휴식", "짧은 낮잠"], phone: ["phone", "휴식", "창가에서 통화"],
-};
-const HABITS = Object.keys(LIFE);
-/* 밖에 나갈 일이 많은 역할(ORG.md 역할 이름의 낱말) */
-const OUTSIDE = /영업|고객|PD|런칭/;
+const TAGS = {"확인 필요": "#6a5a20", "활동 없음": "#4a5066", "이동 중": "#2a8c9c", "외출 중": "#8e5bd6", "외근 중": "#c0662b", "회의 중": "#c23b55", "점심": "#d1901c", "휴식": "#2f8f6b", "화장실": "#3a7bd5", "카페": "#8a5a3c", "퇴근": "#4a5066", "출근 전": "#5f6678", "휴무": "#5f6678", "출근 중": "#2a8c9c", "자리 비움": "#6d7a3a", "보고 중": "#b8446b", "점검 중": "#b8446b", "복귀 중": "#2a8c9c"};
 const areaAt = (x, y) => Object.values(AREAS).find(a => x > a.x && x < a.x + a.w && y > a.y && y < a.y + a.h);
 const hash = s => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.codePointAt(0), 16777619); return h >>> 0; };
 const rnd = (s, n) => hash(s + "|" + n) / 4294967296;
@@ -109,51 +100,20 @@ const Office = {
     });
     return moved;
   },
-  /* 시간표: 같은 날·같은 사람·같은 시각이면 항상 같은 행동 */
-  plan(p, m) {
-    const day = this.day || this.data.today, seed = day + p.id;
-    const dow = new Date(day + "T12:00:00+09:00").getUTCDay(), weekend = dow === 0 || dow === 6;
-    const late = CEO_DEPTS.includes(p.dept) || p.kind === "ceo" || p.kind === "sec";
-    const come = 500 + Math.floor(rnd(seed, "in") * 55) + (p.kind === "sec" ? -25 : 0);
-    const go = 1080 + Math.floor(rnd(seed, "out") * (late ? 150 : 55));
-    if (weekend && rnd(seed, "wk") > .12) return {act: "off", tag: "휴무", text: "주말 휴무"};
-    if (m < come) return {act: "off", tag: "출근 전", text: "출근 전"};
-    if (m >= go) return {act: "off", tag: "퇴근", text: "퇴근"};
-    if (m < come + 12) return {act: "arrive", tag: "출근 중", to: "desk", text: "출근해서 업무 준비"};
-    if (m >= go - 8) return {act: "leave", tag: "퇴근", to: "lobby", text: "퇴근하는 중"};
-    const lead = p.kind === "head" || p.kind === "coo" || p.kind === "ceo" || p.kind === "sec";
-    const meet = (to, text, host) => ({act: "meet", tag: "회의 중", to, text, host});
-    if (lead && m >= 645 && m < 670 && this.data.meetings.some(x => x.title.includes("전사"))) return meet("meet", "전사 부서장 회의");
-    const lunch = 705 + (Math.max(0, DEPTS.indexOf(p.dept)) % 3) * 22 + Math.floor(rnd(seed, "l") * 8);
-    if (m >= lunch && m < lunch + 52) return m < lunch + 38 ? {act: "lunch", tag: "점심", to: "dining", text: "점심 식사"} : {act: "table", tag: "카페", to: "cafeSeat", text: "점심 후 커피와 수다"};
-    if (m >= lunch + 52 && m < lunch + 70 && rnd(seed, "brush") < .3) return {act: "brush", tag: "화장실", to: "sink", text: "점심 후 양치"};
-    const di = Math.max(0, DEPTS.indexOf(p.dept));
-    const ms = [570, 600, 630, 840, 870, 900, 930, 960, 990, 580, 855, 915, 1020][di % 13];
-    if (p.dept !== "경영진" && p.dept !== "비서실" && m >= ms && m < ms + 25) {
-      if (p.kind === "head") return meet(di % 2 ? "meet2" : "meet", p.dept + " 팀 회의 진행", true);
-      if (!lead) return meet(di % 2 ? "meet2" : "meet", p.dept + " 팀 회의");
-    }
-    /* 외출·외근: 하루에 일부만, 사람마다 정해진 한 번 */
-    const field = OUTSIDE.test(p.role || ""), out = 810 + Math.floor(rnd(seed, "outAt") * 200);
-    if (p.kind !== "ceo" && rnd(seed, "outDay") < (field ? .5 : .12) && m >= out && m < out + 40 + Math.floor(rnd(seed, "outLen") * 30))
-      return {act: "out", tag: field ? "외근 중" : "외출 중", text: field ? "외근 중" : "잠시 외출"};
-    const shift = hash(p.id) % 50, slot = Math.floor((m + shift) / 50), phase = (m + shift) % 50, r = rnd(seed, slot);
-    const w = (p.works || []).filter(x => x.today);
-    if (p.kind === "sec" && r < .22) return {act: "report", tag: "보고 중", to: "ceo", text: "대표님께 보고"};
-    const own = CEO_DEPTS.find(d => DEPTS.includes(d));
-    if (p.kind === "ceo" && own && r < .16) return {act: "walk", tag: "점검 중", to: own, text: own + " 현장 점검 (CTO)"};
-    if (r < .2 && phase < 36) {
-      /* 습관: 사람마다 즐겨 하는 세 가지가 있고 가끔 다른 것도 한다 */
-      const fav = [0, 1, 2].map(i => pick(HABITS, p.id, "fav" + i));
-      const k = rnd(seed, "pickfav" + slot) < .75 ? pick(fav, seed, "f" + slot) : pick(HABITS, seed, "a" + slot), [to, tag, text] = LIFE[k];
-      if (k === "cafe" && phase >= 18) return {act: "table", tag, to: "cafeSeat", text: "카페 테이블에서 커피와 수다"};
-      if (k === "wc" && phase >= 26) return {act: "wash", tag, to: "sink", text: "손 씻기"};
-      return {act: k, tag, to, text};
-    }
-    if (r > .96) return {act: "chat", to: "desk", text: "동료와 상의"};
-    if (r > .93) return {act: "stretchDesk", to: "desk", text: "자리에서 기지개"};
-    if (w.length) return {act: "work", to: "desk", text: w[slot % w.length].title, real: true};
-    return {act: "idle", to: "desk", text: "오늘 새 산출물 기록 없음 · 대기"};
+  /* 상태는 기록에 근거가 있는 것만 만든다(CEO 11/27). 시간표 연출 없음 */
+  plan(p) { return this.actual(p); },
+  actual(p) {
+    const pr = this.data.presence, now = Date.now() / 1000, m = Math.floor(this.minute);
+    const clock = t => new Intl.DateTimeFormat("ko-KR", {timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23"}).format(t * 1000);
+    const slot = this.data.today === this.day && (this.data.slots || []).find(s => s.who.includes(p.id) && m >= s.start && m < s.end);
+    if (slot) return {act: "meet", tag: "회의 중", to: "meet", text: slot.title};
+    const today = (p.works || []).find(w => w.today && w.day === this.day), title = today ? today.title : "업무 중 · 업무 제목 확인 필요";
+    if (p.kind === "ceo") return {act: "work", to: "desk", text: "대표 (접속 중인 본인)"};
+    if (!pr || !pr.checked || now - pr.checked > 600) return {act: "off", tag: "확인 필요", text: pr && pr.checked ? `확인 필요 · 마지막 확인 ${clock(pr.checked)}` : "확인 필요 · 활동 기록 없음"};
+    const last = pr.people[p.id];
+    if (!last) return {act: "off", tag: "확인 필요", text: `확인 필요 · 기준 ${clock(pr.checked)}`};
+    if (pr.checked - last <= 600) return {act: "work", to: "desk", text: title, real: !!today};
+    return {act: "off", tag: "활동 없음", text: `마지막 활동 ${clock(last)}`, last};
   },
   /* 장소별 칸을 하나씩 잡고 떠날 때 반납한다 → 사람·이름표가 겹치지 않음 */
   spot(p, st) {
@@ -177,7 +137,7 @@ const Office = {
     const st = p.state || {act: "off", tag: "출근 전"};
     if (st.act === "off") return {label: st.tag, color: TAGS[st.tag], away: true};
     if (this.atDesk(p) && st.to === "desk") return {label: st.act === "idle" ? "대기" : "업무", color: "#1f6b45", away: false};
-    const label = st.tag || "복귀 중";
+    const label = st.tag || "이동 중";
     return {label, color: TAGS[label], away: true};
   },
   /* 경로는 목적지가 아니라 지금 서 있는 위치에서 계산한다(이동 중 일정이 바뀌어도 벽을 지나지 않음) */
@@ -229,8 +189,8 @@ function look(p) {
     style: Math.floor(rnd(s, 3) * 6), glasses: rnd(s, 4) < .3, phones: CEO_DEPTS.includes(p.dept) && rnd(s, 5) < .65, shirt: COLOR[p.dept] || "#777",
     accent: pick(["#fff", "#222a44", "#ffd166", "#9ee6cf"], s, 6), item: Math.floor(rnd(s, 7) * 5)};
   if (p.kind === "ceo") Object.assign(l, {shirt: "#1f2a44", tie: "#ffcf5c", style: 1, glasses: true, crown: true});
-  if (p.kind === "coo") Object.assign(l, {shirt: "#5b2a50", tie: "#ffd9ec", style: 3, hair: "#2a1b1b", glasses: false, crown: true});
-  if (p.kind === "sec") Object.assign(l, {shirt: "#b8446b", style: 3, hair: "#3b2a20", clip: true, glasses: false, skirt: "#4a2440", ribbon: "#ffcf5c", female: true});
+  if (p.kind === "coo") Object.assign(l, {shirt: "#6d2a58", accent: "#fff6fb", skin: "#fbe0c8", style: -1, hair: "#3a1f2b", hairLight: "#8a4a62", glasses: false, phones: false, crown: true, skirt: "#3f1836", beauty: "coo", female: true, tie: null});
+  if (p.kind === "sec") Object.assign(l, {shirt: "#e8789a", accent: "#ffffff", skin: "#fde4d0", style: -1, hair: "#6b3f24", hairLight: "#b9784a", clip: true, glasses: false, phones: false, skirt: "#2f3a63", beauty: "sec", female: true, tie: null});
   return l;
 }
 function px(c, x, y, w, h, col) { c.fillStyle = col; c.fillRect(Math.round(x), Math.round(y), w, h); }
@@ -327,7 +287,8 @@ const hits = (a, list) => list.some(b => a[0] < b[2] && a[2] > b[0] && a[1] < b[
 /* 글자 상자(가운데 x, y)의 사각형. 화면 밖으로 나가지 않게 x를 당긴다 */
 function boxOf(c, s, x, y, size) { c.font = `700 ${size}px -apple-system,"Apple SD Gothic Neo",sans-serif`; const w = c.measureText(s).width + 6; x = Math.min(W - w / 2 - 2, Math.max(w / 2 + 2, x)); return {x, y, r: [x - w / 2, y - size / 2 - 2, x + w / 2, y + size / 2 + 2]}; }
 function draw(c, t) {
-  const m = Office.minute, night = m < 450 || m > 1170 ? .42 : m < 540 ? (540 - m) / 90 * .25 : m > 1050 ? (m - 1050) / 120 * .42 : 0;
+  const m = Office.minute, auto = m < 450 || m > 1170 ? .42 : m < 540 ? (540 - m) / 90 * .25 : m > 1050 ? (m - 1050) / 120 * .42 : 0;
+  const dark = v => v === "on" ? 0 : v === "off" ? .72 : auto, night = dark(Office.light), zone = a => dark((Office.zones || {})[a.id] || Office.light);
   c.setTransform(S, 0, 0, S, 0, 0); c.imageSmoothingEnabled = false;
   drawMap(c, t, night > .2);
   const inStall = p => p.slot && p.slot.key === "stall" && !p.path.length;
@@ -357,7 +318,11 @@ function draw(c, t) {
     if (Office.atDesk(p)) { if (p.look.item === 0) px(c, x - 17, y - 6, 5, 5, "#fff"); if (p.look.item === 1) plant(c, x - 16, y - 4); if (p.look.item === 2) px(c, x - 19, y - 3, 8, 5, "#ffcf5c");
       if (p.look.item === 3) { px(c, x - 19, y - 2, 9, 6, "#4aa3df"); px(c, x - 18, y - 1, 7, 1, "#fff"); } if (p.look.item === 4) { px(c, x - 17, y - 8, 4, 7, "#e8604c"); px(c, x - 18, y - 2, 6, 2, "#333"); } }
   }
-  if (night) px(c, 0, 0, W, H, `rgba(10,16,48,${night})`);
+  /* 조명: 복도는 전체 설정, 방은 구역 설정(없으면 전체) */
+  if (night) { c.fillStyle = `rgba(10,16,48,${night})`; c.beginPath(); c.rect(0, 0, W, H); for (const a of Object.values(AREAS)) c.rect(a.x, a.y, a.w, a.h); c.fill("evenodd"); }
+  for (const a of Object.values(AREAS)) if (zone(a)) px(c, a.x, a.y, a.w, a.h, `rgba(10,16,48,${zone(a)})`);
+  /* 불을 꺼도 근무 중인 자리의 모니터 빛은 남는다 */
+  for (const p of Office.people) if (Office.atDesk(p) && p.state.act === "work" && zone(AREAS[p.home]) > .2) { const [x, y] = p.seat; c.fillStyle = "rgba(143,227,255,.16)"; c.fillRect(x - 2, y - 26, 48, 34); screen(c, x + 10, y - 1, t, true); }
   const placed = [];
   for (const p of Office.people) { placed.push(plate(c, p, Office.selected === p.id)); const r = sign(c, p); if (r) placed.push(r); }
   /* 회의 중 표시 */
