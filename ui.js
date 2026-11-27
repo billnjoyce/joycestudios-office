@@ -1,7 +1,7 @@
 /* 화면: 복호화, 시간 제어, 우측 패널, 현황판 */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-let pickDay = "", pickSpan = "day", pickFrom = "", pickTo = "", pickWho = "", pickItem = null, evSel = null, evKind = "", D, tab = "live", docCat = "백서", docIdx = null, query = "", zoom = 1, fit = true, whole = false, jump = true, lastPanel = 0;
+let depTarget = "", depItem = null, pickDay = "", pickSpan = "day", pickFrom = "", pickTo = "", pickWho = "", pickItem = null, evSel = null, evKind = "", D, tab = "live", docCat = "백서", docIdx = null, query = "", zoom = 1, fit = true, whole = false, jump = true, lastPanel = 0;
 /* 배포 버전·빌드 시각(빌드가 만든 version.js 값만) */
 $("#ver").textContent = window.OFFICE_BUILD ? `v ${window.OFFICE_BUILD.ver} · 빌드 ${window.OFFICE_BUILD.at}` : "버전 확인 필요";
 const cv = $("#cv"), ctx = cv.getContext("2d"), scroller = $("#scroll");
@@ -136,6 +136,22 @@ function render() {
       h += noData() ? UNKNOWN : found.map(({x, i}) => `<div class="row" data-past="${i}"><span class="tag">${esc(x.kind)}</span>${esc(x.title)}<small>${esc(x.date)} · ${esc(x.who)}</small></div>`).join("") || "<p>기록 없음</p>";
       h += `<p style="color:var(--sub)">파일 기록 기준입니다. 업무는 담당자 산출물, 회의는 회의록의 참석·제목에 이름이 있는 것, 보고는 부서장에게 묶습니다. 평가·점수는 없습니다.</p>`;
     }
+  } else if (tab === "deploy") {
+    const L = D.deploys || [], day = pickDay || D.today, e = depItem !== null && L[depItem];
+    if (e) {
+      const row = (k, v) => `<tr><th>${k}</th><td>${esc(v || "확인 필요")}</td></tr>`;
+      h += `<button data-depback>← 배포 이력</button><h3>${esc(e.kind)}</h3><div class="card md"><table>` + row("배포 시각(서울)", e.at) + row("기록 날짜", e.date) + row("대상", e.target) + row("버전", e.version) + row("채널", e.channel) + row("상태", e.status) + row("상세", e.detail) + row("근거", e.source) + `</table></div>`;
+    } else {
+      const [from, to] = range(day), targets = [...new Set(L.map(x => x.target))].sort();
+      const found = L.map((x, i) => ({x, i})).filter(({x}) => x.date >= from && x.date <= to && (!depTarget || x.target === depTarget));
+      const date = (cls, v, label) => `<input type="date" class="pick ${cls}" aria-label="${label}" value="${esc(v)}">`;
+      h += `<h3>배포 이력 (자료 기준 ${esc(D.built)})</h3><select class="pick target" aria-label="대상 선택"><option value="">대상 전체</option>${targets.map(t => `<option value="${esc(t)}" ${t === depTarget ? "selected" : ""}>${esc(t.slice(0, 40))}</option>`).join("")}</select>`
+        + `<div class="chips">${Object.entries(SPANS).map(([k, n]) => `<button data-span="${k}" class="${pickSpan === k ? "on" : ""}">${n}</button>`).join("")}</div>`
+        + (pickSpan === "range" ? date("from", from, "시작일") + date("to", to, "종료일") : date("day", day, "기준일"))
+        + `<p>${esc(from)} ~ ${esc(to)} · ${noData() ? "확인 필요" : found.length + "건"}</p>`
+        + (noData() ? UNKNOWN : found.slice(0, 200).map(({x, i}) => `<div class="row" data-dep="${i}"><span class="tag">${esc(x.status)}</span>${esc(x.target)}<small>${esc(x.at)} · ${esc(x.channel)} · 버전 ${esc(x.version)}<br>${esc(x.detail.slice(0, 90))}</small></div>`).join("") || "<p>기록 없음</p>")
+        + `<p style="color:var(--sub)">커밋은 저장소 기록이며 스토어 출시가 아닙니다. 스토어 상태는 조회 시점의 상태입니다. 작업 기록은 문서의 완료 문장만 모읍니다. 200건까지 표시합니다.</p>`;
+    }
   } else if (tab === "docs") {
     const cats = [...new Set(D.docs.map(d => d.cat))];
     if (docIdx !== null) { const d = D.docs[docIdx]; h += `<button data-docback>← 목록</button><h3>${esc(d.cat)} · ${esc(d.day)}</h3><div class="card md">${md(bodyText(d))}</div>`; }
@@ -160,11 +176,13 @@ function list() {
   else if (tab === "staff") box.innerHTML = Office.people.filter(p => !q || (p.name + p.dept + p.role).toLowerCase().includes(q)).map(personRow).join("") || "<p>결과 없음</p>";
   else box.innerHTML = D.docs.map((d, i) => ({d, i})).filter(({d}) => q ? (d.title + (d.text || "")).toLowerCase().includes(q) : d.cat === docCat).map(({d, i}) => `<div class="row" data-doc="${i}"><span class="tag">${esc(d.cat)}</span>${esc(d.title)}<small>${esc(d.day)}</small></div>`).join("") || "<p>결과 없음</p>";
 }
-function setTab(t) { tab = t; query = ""; docIdx = null; evSel = null; pickItem = null; document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === t)); $("#panel").scrollTop = 0; render(); }
+function setTab(t) { tab = t; query = ""; docIdx = null; evSel = null; pickItem = null; depItem = null; document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === t)); $("#panel").scrollTop = 0; render(); }
 $("#tabs").onclick = e => { const t = e.target.dataset.t; if (t) { Office.selected = null; setTab(t); } };
 $("#panel").onclick = e => {
   const q = s => e.target.closest(s);
   if (q("[data-p]")) { Office.selected = q("[data-p]").dataset.p; setTab("staff"); center(Office.byId[Office.selected]); }
+  else if (q("[data-dep]")) { depItem = +q("[data-dep]").dataset.dep; $("#panel").scrollTop = 0; render(); }
+  else if (q("[data-depback]")) { depItem = null; render(); }
   else if (q("[data-past]")) { pickItem = +q("[data-past]").dataset.past; $("#panel").scrollTop = 0; render(); }
   else if (q("[data-pastback]")) { pickItem = null; render(); }
   else if (q("[data-span]")) { pickSpan = q("[data-span]").dataset.span; render(); }
@@ -181,8 +199,8 @@ $("#panel").onclick = e => {
 $("#panel").onchange = e => {
   const t = e.target, c = t.classList;
   if (!c.contains("pick")) return;
-  if (c.contains("who")) pickWho = t.value; else if (!t.value) return; else if (c.contains("from")) pickFrom = t.value; else if (c.contains("to")) pickTo = t.value; else pickDay = t.value;
-  pickItem = null; render();
+  if (c.contains("target")) depTarget = t.value; else if (c.contains("who")) pickWho = t.value; else if (!t.value) return; else if (c.contains("from")) pickFrom = t.value; else if (c.contains("to")) pickTo = t.value; else pickDay = t.value;
+  pickItem = null; depItem = null; render();
 };
 $("#panel").oninput = e => { if (e.target.classList.contains("search")) { query = e.target.value; list(); } };
 
@@ -290,7 +308,7 @@ const bodyText = item => {
 };
 function apply(data) {
   const next = docIdx === null || !D ? null : sameDoc(D.docs, docIdx, data.docs);
-  D = data; docIdx = next; evSel = null; pickItem = null; D.events = D.events || [];
+  D = data; docIdx = next; evSel = null; pickItem = null; depItem = null; D.events = D.events || [];
   if (Office.load(data)) { jump = true; canvas(); size(); }
   if (Office.selected && !Office.byId[Office.selected]) Office.selected = null;
   $("#warn").textContent = data.warn ? "⚠ " + data.warn : ""; $("#warn").hidden = !data.warn;
