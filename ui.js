@@ -1,7 +1,7 @@
 /* 화면: 복호화, 시간 제어, 우측 패널, 현황판 */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-let pickDay = "", pickMonth = false, pickItem = null, evSel = null, evKind = "", D, tab = "live", docCat = "백서", docIdx = null, query = "", zoom = 1, fit = true, whole = false, jump = true, lastPanel = 0;
+let pickDay = "", pickSpan = "day", pickFrom = "", pickTo = "", pickWho = "", pickItem = null, evSel = null, evKind = "", D, tab = "live", docCat = "백서", docIdx = null, query = "", zoom = 1, fit = true, whole = false, jump = true, lastPanel = 0;
 /* 배포 버전·빌드 시각(빌드가 만든 version.js 값만) */
 $("#ver").textContent = window.OFFICE_BUILD ? `v ${window.OFFICE_BUILD.ver} · 빌드 ${window.OFFICE_BUILD.at}` : "버전 확인 필요";
 const cv = $("#cv"), ctx = cv.getContext("2d"), scroller = $("#scroll");
@@ -35,8 +35,9 @@ function personRow(p) {
   return `<div class="row" data-p="${esc(p.id)}">${stateTag(p)}<b>${esc(p.name)}</b> <span style="color:${COLOR[p.dept]}">■</span> ${esc(p.dept)} · ${esc(p.short || p.role)}<small>${esc((p.state || {}).text || "")}</small></div>`;
 }
 /* 실시간 표시의 근거 문구 */
-function basis(cnt) {
-  const pr = D.presence, fresh = pr && pr.checked && Date.now() / 1000 - pr.checked <= 600;
+const presenceFresh = () => !!(D.presence && D.presence.checked && Date.now() / 1000 - D.presence.checked <= 600);
+function basis() {
+  const pr = D.presence, fresh = presenceFresh();
   const at = pr && pr.checked ? new Intl.DateTimeFormat("ko-KR", {timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hourCycle: "h23"}).format(pr.checked * 1000) : "없음";
   return (fresh ? "최근 10분 안에 채팅 활동이 있는 담당자만 자리에 보입니다(회의는 회의록 시각)." : "확인 필요: 최근 활동 확인이 없어 직원 상태를 판정하지 않습니다.") + ` 확인 시각 ${at} (서울).`;
 }
@@ -47,6 +48,17 @@ const UNKNOWN = '<p class="miss">확인 필요</p>';
 const known = html => html || UNKNOWN;
 const decisionsKnown = () => !noData() && D.board.decisionsKnown !== false;
 const topOf = rows => Math.max(1, ...rows.map(r => r[1]));
+/* 기록 기간: 기준일이 속한 일·월·분기·년, 또는 시작~종료 직접 지정 */
+const SPANS = {day: "일", month: "월", quarter: "분기", year: "년", range: "직접"};
+function range(day) {
+  const y = day.slice(0, 4), m = +day.slice(5, 7), two = n => String(n).padStart(2, "0");
+  const last = n => two(new Date(Date.UTC(+y, n, 0)).getUTCDate());
+  if (pickSpan === "month") return [`${y}-${two(m)}-01`, `${y}-${two(m)}-${last(m)}`];
+  if (pickSpan === "quarter") { const q = Math.floor((m - 1) / 3) * 3 + 1; return [`${y}-${two(q)}-01`, `${y}-${two(q + 2)}-${last(q + 2)}`]; }
+  if (pickSpan === "year") return [`${y}-01-01`, `${y}-12-31`];
+  if (pickSpan === "range") { const a = pickFrom || day, b = pickTo || day; return a <= b ? [a, b] : [b, a]; }
+  return [day, day];
+}
 const KINDS = ["회의", "업무", "보고 대기", "막힘"];
 function eventDetail(e) {
   const row = (k, v) => `<tr><th>${k}</th><td>${esc(v || "확인 필요").replace(/\n/g, "<br>")}</td></tr>`;
@@ -69,11 +81,13 @@ function render() {
   if (tab === "live" && evSel !== null && D.events[evSel]) h += eventDetail(D.events[evSel]);
   else if (tab === "live") {
     const labels = P.map(p => Office.status(p).label), cnt = (...k) => labels.filter(l => k.includes(l)).length;
-    const na = noData(), stat = (v, n) => `<div class="stat"><b>${na ? "—" : v}</b><span>${n}</span></div>`;
+    /* 판정할 근거가 없으면 숫자 대신 「확인 필요」. 활동 자료가 낡으면 근무·활동 없음도 세지 않는다 */
+    const na = noData(), fresh = presenceFresh(), slots = (D.slots || []).length;
+    const stat = (v, n, ok = true) => `<div class="stat">${na || !ok ? '<b style="font-size:13px">확인 필요</b>' : `<b>${v}</b>`}<span>${n}</span></div>`;
     h += `<h3>지금 사무실 (${hm(Office.minute)}) · 기록 기준</h3><div class="grid">`
-      + stat(cnt("업무"), "업무 중 (대표 포함)") + stat(cnt("회의 중"), "회의 (회의록 시각)") + stat(cnt("이동 중"), "이동 중")
-      + stat(cnt("활동 없음"), "활동 없음") + stat(cnt("확인 필요"), "확인 필요") + stat(P.filter(p => (p.works || []).some(w => w.today)).length, "오늘 산출물 인원")
-      + `</div><p class="miss">${na ? "확인 필요: 자료가 없어 숫자를 표시하지 않습니다." : basis(cnt)}</p>`;
+      + stat(cnt("업무"), "업무 중 (대표 포함)", fresh) + stat(cnt("활동 없음"), "활동 없음", fresh) + (fresh ? stat(cnt("확인 필요"), "판정 불가 인원") : "")
+      + stat(cnt("회의 중"), "회의 (회의록 시각)", slots > 0) + stat(P.filter(p => (p.works || []).some(w => w.today)).length, "오늘 산출물 인원", D.today === kstNow().day)
+      + `</div><p class="miss">${na ? "확인 필요: 자료가 없어 숫자를 표시하지 않습니다." : basis()}</p>`;
     h += eventList();
     const day = D.today === kstNow().day ? "오늘" : D.today;
     const counts = DEPTS.map(d => [d, P.filter(p => p.dept === d).reduce((s, p) => s + (p.works || []).filter(w => w.today).length, 0)]);
@@ -89,6 +103,7 @@ function render() {
       h += `<button data-back>← 전체 직원</button><div class="card" style="margin-top:8px"><div class="who"><canvas id="face" width="96" height="120"></canvas><div><b style="font-size:17px">${esc(person.name)}</b><br>${esc(person.role)}<br><span style="color:${COLOR[person.dept]}">■</span> ${esc(person.dept)}${person.engine ? " · " + esc(person.engine) : ""}</div></div><p style="margin-top:8px" id="pstat">${stateLine(person)}</p><small style="color:var(--sub)">${BASIS}</small></div>`;
       const works = person.works || [], today = works.find(w => w.today);
       const line = (k, v) => `<tr><th>${k}</th><td>${v}</td></tr>`;
+      h += `<button class="gold" data-mine="${esc(person.id)}" style="width:100%;min-height:44px;margin-bottom:8px">📚 기록 모아 보기</button>`;
       h += `<h3>현재 업무·일감 (자료 기준 ${esc(D.built)})</h3><div class="card md"><table>`
         + line("현재 업무", today ? `${esc(today.title)}<br><small>${esc(today.day)} ${esc(today.time)} 기록</small>` : "확인 필요 (오늘 기록 없음)")
         + line("지원 프로젝트", esc(person.project || "확인 필요"))
@@ -111,9 +126,15 @@ function render() {
     const H = D.history || [], day = pickDay || D.today;
     if (pickItem !== null && H[pickItem]) { const x = H[pickItem]; h += `<button data-pastback>← 기록 목록</button><h3>${esc(x.kind)} · ${esc(x.date)} · ${esc(x.who)}</h3><p><b>${esc(x.title)}</b><br><small><code>${esc(x.path || "")}</code></small></p><div class="card md">${md(bodyText(x))}</div>`; }
     else {
-      const found = H.map((x, i) => ({x, i})).filter(({x}) => pickMonth ? x.date.slice(0, 7) === day.slice(0, 7) : x.date === day);
-      h += `<h3>날짜별 기록 (자료 기준 ${esc(D.built)})</h3><input type="date" class="pick" aria-label="날짜 선택" value="${esc(day)}"><div class="chips"><button data-span="day" class="${pickMonth ? "" : "on"}">하루</button><button data-span="month" class="${pickMonth ? "on" : ""}">${+day.slice(5, 7)}월 전체</button></div>`;
-      h += noData() ? UNKNOWN : ["회의", "업무", "보고"].map(k => { const rows = found.filter(r => r.x.kind === k); return `<h3>${k} ${rows.length}건</h3>` + (rows.map(({x, i}) => `<div class="row" data-past="${i}">${esc(x.title)}<small>${esc(x.date)} · ${esc(x.who)}</small></div>`).join("") || "<p>기록 없음</p>"); }).join("") + `<p style="color:var(--sub)">최근 60일, 최대 400건의 파일 기록입니다.</p>`;
+      const [from, to] = range(day), who = pickWho && Office.byId[pickWho];
+      const found = H.map((x, i) => ({x, i})).filter(({x}) => x.date >= from && x.date <= to && (!who || (x.ids || []).includes(who.id))).sort((a, b) => b.x.date.localeCompare(a.x.date) || a.i - b.i);
+      const date = (cls, v, label) => `<input type="date" class="pick ${cls}" aria-label="${label}" value="${esc(v)}">`;
+      h += `<h3>기록 (자료 기준 ${esc(D.built)})</h3><select class="pick who" aria-label="직원 선택"><option value="">직원 전체</option>${Office.people.map(p => `<option value="${esc(p.id)}" ${p.id === pickWho ? "selected" : ""}>${esc(p.name)} · ${esc(p.dept)}</option>`).join("")}</select>`
+        + `<div class="chips">${Object.entries(SPANS).map(([k, n]) => `<button data-span="${k}" class="${pickSpan === k ? "on" : ""}">${n}</button>`).join("")}</div>`
+        + (pickSpan === "range" ? date("from", from, "시작일") + date("to", to, "종료일") : date("day", day, "기준일"))
+        + `<p>${esc(from)} ~ ${esc(to)} · ${noData() ? "확인 필요" : found.length + "건"}</p>`;
+      h += noData() ? UNKNOWN : found.map(({x, i}) => `<div class="row" data-past="${i}"><span class="tag">${esc(x.kind)}</span>${esc(x.title)}<small>${esc(x.date)} · ${esc(x.who)}</small></div>`).join("") || "<p>기록 없음</p>";
+      h += `<p style="color:var(--sub)">파일 기록 기준입니다. 업무는 담당자 산출물, 회의는 회의록의 참석·제목에 이름이 있는 것, 보고는 부서장에게 묶습니다. 평가·점수는 없습니다.</p>`;
     }
   } else if (tab === "docs") {
     const cats = [...new Set(D.docs.map(d => d.cat))];
@@ -146,7 +167,8 @@ $("#panel").onclick = e => {
   if (q("[data-p]")) { Office.selected = q("[data-p]").dataset.p; setTab("staff"); center(Office.byId[Office.selected]); }
   else if (q("[data-past]")) { pickItem = +q("[data-past]").dataset.past; $("#panel").scrollTop = 0; render(); }
   else if (q("[data-pastback]")) { pickItem = null; render(); }
-  else if (q("[data-span]")) { pickMonth = q("[data-span]").dataset.span === "month"; render(); }
+  else if (q("[data-span]")) { pickSpan = q("[data-span]").dataset.span; render(); }
+  else if (q("[data-mine]")) { const id = q("[data-mine]").dataset.mine; Office.selected = null; setTab("past"); pickWho = id; pickSpan = "year"; render(); }
   else if (q("[data-evkind]")) { const k = q("[data-evkind]").dataset.evkind; evKind = evKind === k ? "" : k; render(); }
   else if (q("[data-ev]")) { evSel = +q("[data-ev]").dataset.ev; $("#panel").scrollTop = 0; render(); }
   else if (q("[data-evback]")) { evSel = null; render(); }
@@ -156,7 +178,12 @@ $("#panel").onclick = e => {
   else if (q("[data-docback]")) { docIdx = null; render(); }
   else if (q("[data-board]")) openBoard("일");
 };
-$("#panel").onchange = e => { if (e.target.classList.contains("pick") && e.target.value) { pickDay = e.target.value; pickItem = null; render(); } };
+$("#panel").onchange = e => {
+  const t = e.target, c = t.classList;
+  if (!c.contains("pick")) return;
+  if (c.contains("who")) pickWho = t.value; else if (!t.value) return; else if (c.contains("from")) pickFrom = t.value; else if (c.contains("to")) pickTo = t.value; else pickDay = t.value;
+  pickItem = null; render();
+};
 $("#panel").oninput = e => { if (e.target.classList.contains("search")) { query = e.target.value; list(); } };
 
 function bars(vals, labels, color) {

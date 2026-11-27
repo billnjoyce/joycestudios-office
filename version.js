@@ -1,1 +1,1 @@
-window.OFFICE_BUILD = {ver: "00755f3e", at: "2026-11-27 20:32"};
+window.OFFICE_BUILD = {ver: "d2043cb1", at: "2026-11-27 20:45"};
