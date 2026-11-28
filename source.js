@@ -104,7 +104,7 @@ const note = sessionStorage.getItem("office-msg"); sessionStorage.removeItem("of
 try { localStorage.removeItem("jsoffice"); } catch (e) {}
 q("#bLogin").onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch(() => gate("로그인하지 못했습니다. 팝업 차단을 확인해 주세요."));
 q("#bForget").onclick = () => leave("");
-if (q("#bOut")) q("#bOut").onclick = () => leave("로그아웃했습니다.");
+for (const id of ["#bOut", "#bGateOut"]) if (q(id)) q(id).onclick = () => leave("로그아웃했습니다.");
 /* 숨은 탭이 5분 지나면 구독 해제, 다시 보이면 재구독 */
 let timer = 0;
 document.addEventListener("visibilitychange", () => {
@@ -117,7 +117,7 @@ onAuthStateChanged(auth, async user => {
   if (user) {
     if (uid && uid !== user.uid) return location.reload();  /* 다른 탭에서 계정이 바뀜 */
     uid = user.uid;
-    if (q("#bOut")) q("#bOut").hidden = false;
+    for (const id of ["#bOut", "#bGateOut"]) if (q(id)) q(id).hidden = false;
     let ok = false;
     try { ok = await arm(user); } catch (e) { gate("확인 필요: 로그인 시각을 확인하지 못했습니다. 연결을 확인한 뒤 새로 고침해 주세요."); return; }
     if (ok && !stop) listen();

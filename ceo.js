@@ -64,7 +64,7 @@ const openSections = new Set();
 const pinned = () => chatList().find(c => c.pid === "sec");
 /* ---------- CTO 데스크로 바로 보내기(시험): 로그인한 사이트에서만. 확인을 한 번 더 받고 보낸다 ---------- */
 const ib = {text: "", to: null, lost: false, busy: false, stale: false, status: "", recent: null, asked: false};
-/* 받는 곳: "cto"(CTO 데스크) 또는 주소록의 호출 이름. 비서실장이 기본. 형식이 맞지 않는 채팅은 바로 보낼 수 없다 */
+/* 받는 곳: "cto"(CTO 데스크) 또는 주소록의 호출 이름. 비서실장이 기본(없으면 고를 때까지 잠금). 형식이 맞지 않는 채팅은 바로 보낼 수 없다 */
 const callOf = c => !c || !/^[a-z0-9-]{1,40}$/.test(c.call || "") ? "" : c.call === "cto-desk" ? "cto" : c.call;
 function targets() {
   const top = pinned(), out = new Map();
@@ -79,13 +79,15 @@ function inboxBox() {
   const title = "<h3>바로 보내기(시험)</h3>";
   if (!inbox()) return `<div class="card send">${title}<p class="miss">로그인한 사이트에서만 쓸 수 있습니다. 이 화면에서는 보낼 수 없습니다.</p></div>`;
   if (!ib.asked) { ib.asked = true; setTimeout(loadInbox); }
-  const list = targets(), fallback = callOf(pinned()) || "cto";
+  const list = targets();
+  /* 기본값도 처음 보여 줄 때 붙잡는다: 목록이 바뀌어도 다른 곳으로 옮겨 가지 않는다 */
+  if (ib.to === null && !ib.lost) ib.to = callOf(pinned()) || null;
   /* 확인 단계가 없으므로 받는 곳을 몰래 바꾸지 않는다: 고른 채팅이 사라지면 다시 고를 때까지 보내지 않는다 */
   if (ib.to !== null && !list.has(ib.to)) { ib.to = null; ib.lost = true; ib.status = "고른 받는 곳이 목록에서 사라졌습니다. 받는 곳을 다시 고르세요."; }
-  const to = ib.to || fallback, via = to === "cto" ? "CTO 데스크가 직접 받습니다" : "CTO 데스크를 거쳐 전달됩니다";
-  const pick = `<select id="ibTo" aria-label="받는 곳" ${ib.busy ? "disabled" : ""}>${ib.lost ? '<option value="" selected>받는 곳을 다시 고르세요</option>' : ""}${[...list].map(([k, n]) => `<option value="${esc(k)}" ${!ib.lost && k === to ? "selected" : ""}>${esc(n)}</option>`).join("")}</select><p><b>${via} · 승인 효력 없음</b></p>`;
+  const to = ib.to || "", via = !to ? "받는 곳을 골라야 보낼 수 있습니다" : to === "cto" ? "CTO 데스크가 직접 받습니다" : "CTO 데스크를 거쳐 전달됩니다";
+  const pick = `<select id="ibTo" aria-label="받는 곳" ${ib.busy ? "disabled" : ""}>${to ? "" : `<option value="" selected>받는 곳을 ${ib.lost ? "다시 " : ""}고르세요</option>`}${[...list].map(([k, n]) => `<option value="${esc(k)}" ${k === to ? "selected" : ""}>${esc(n)}</option>`).join("")}</select><p><b>${via} · 승인 효력 없음</b></p>`;
   const buttons = ib.stale ? '<p class="miss">로그인한 지 24시간이 지났습니다. 다시 로그인해야 보낼 수 있습니다.</p><button class="gold" data-ib="relogin">다시 로그인</button>'
-    : `<button class="gold" data-ib="send" ${ib.busy || ib.lost ? "disabled" : ""}>${ib.busy ? "보내는 중…" : "바로 보내기(시험)"}</button><p class="to">받는 곳: <b>${ib.lost ? "다시 고르세요" : esc(targetName(to))}</b> · 누르면 바로 보냅니다(고치거나 지울 수 없음)</p>`;
+    : `<button class="gold" data-ib="send" ${ib.busy || !to ? "disabled" : ""}>${ib.busy ? "보내는 중…" : "바로 보내기(시험)"}</button><p class="to">받는 곳: <b>${to ? esc(targetName(to)) : ib.lost ? "다시 고르세요" : "고르세요"}</b> · ${to ? "누르면 바로 보냅니다(고치거나 지울 수 없음)" : "지금은 보낼 수 없습니다"}</p>`;
   const recent = ib.recent === null ? '<p class="miss">최근 보낸 글: 확인 필요</p>' : ib.recent.length ? ib.recent.map(m => `<div class="row">${esc(m.text)}<small>${esc(m.at ? fullStamp(m.at) : "시각 확인 필요")} · 받는 곳 ${esc(targetName(m.to || "확인 필요"))}</small></div>`).join("") : "<p>보낸 글 없음</p>";
   return `<div class="card send direct" id="directBox">${title}<p><b>이 칸만 오피스가 전송합니다</b></p>${pick}<p class="miss">비밀번호·키·계정 값은 입력하지 마세요. 여기서 보낸 글은 승인으로 처리되지 않습니다(게시·결제·계정·배포·삭제 등은 CEO 채팅에서 다시 확인). 하루 30건까지 전달됩니다.</p>`
     + `<small>로그인은 이 브라우저에 24시간 유지됩니다. 기기를 잃으면 다른 기기에서 구글 계정 「내 기기」로 해제하세요. 화면 잠금과 2단계 인증을 켜 두고, 공용 기기에서는 쓴 뒤 로그아웃하세요.</small>`
@@ -110,10 +112,12 @@ async function inboxAction(what) {
   const to = ($("#ibTo") || {}).value, text = ib.text.trim();
   if (!text) { ib.status = "보낼 글을 입력하세요."; return redrawChat(); }
   if (text.length > 500) { ib.status = "500자를 넘었습니다. 줄인 뒤 보내세요."; return redrawChat(); }
-  if (!to || !targets().has(to)) { ib.status = "받는 곳을 다시 고르세요."; return redrawChat(); }
+  /* 입력 중에는 화면을 다시 그리지 않으므로, 누른 순간 목록에 없으면 여기서 잠근다 */
+  if (!to || !targets().has(to)) { ib.to = null; ib.lost = true; ib.status = "보내지 않았습니다. 받는 곳을 다시 고르세요."; return redrawChat(); }
   const name = targetName(to);
   ib.to = to; ib.busy = true; ib.status = ""; redrawChat();
-  const fresh = await inbox().fresh().catch(() => false);
+  const fresh = await inbox().fresh().catch(() => null);
+  if (fresh === null) { ib.busy = false; ib.status = "보내지 않았습니다. 로그인 상태를 확인하지 못했습니다. 통신을 확인한 뒤 다시 누르세요. 글은 그대로 두었습니다."; return redrawChat(); }
   if (!fresh) { ib.busy = false; ib.stale = true; ib.status = "보내지 않았습니다. 글은 그대로 두었습니다."; return redrawChat(); }
   /* 응답이 없으면 성공으로도 실패로도 말하지 않고, 다시 누르지 못하게 둔다 */
   const slow = setTimeout(() => { ib.status = "확인 필요: 응답이 없습니다. 다시 보내기 전에 최근 글과 채팅을 확인하세요(새로 고침하면 다시 보낼 수 있습니다)."; redrawChat(); }, 15000);
