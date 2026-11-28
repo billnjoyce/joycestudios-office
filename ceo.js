@@ -29,7 +29,7 @@ function chatState(c) {
   return out.join("");
 }
 const chatRow = c => `<div class="card chat"><div>${chatState(c)}<b>${esc(c.name)}</b><small>마지막 활동 ${esc(stamp(c.last))} (${esc(ago(c.last))})</small></div><div class="acts"><button data-write="${esc(c.name)}">글 쓰기</button><button data-copy="${esc(c.name)}">이름 복사</button>${openLink}</div></div>`;
-const linkNote = `<p class="note2">「Claude에서 열기」는 채팅 목록(claude.ai/code)을 엽니다. 특정 채팅으로 바로 가지 않으므로 복사한 이름으로 찾아 들어가세요. 이 Mac의 채팅은 Remote Control에 연결된 것만 목록에 보이고 Mac이 켜져 있어야 합니다. 휴대폰에서 Claude 앱으로 바로 열리는지는 확인 필요입니다.</p>`;
+const linkNote = `<p class="note2">「Claude에서 열기」는 채팅 목록(claude.ai/code)을 엽니다. 채팅별 바로 가기는 미지원이므로 복사한 이름으로 찾아 들어가세요. 이 Mac의 채팅은 Remote Control에 연결된 것만 목록에 보이고 Mac이 켜져 있어야 합니다. 휴대폰에서 Claude 앱으로 바로 열리는지는 확인 필요입니다.</p>`;
 function chatsView() {
   const list = chatList(), sections = [...new Set(list.map(c => c.section))];
   return inboxBox() + sendBox() + usageCard() + `<h3>채팅 (확인 시각 ${esc(stamp(D.presence && D.presence.checked))})</h3>` + linkNote
@@ -49,7 +49,7 @@ function inboxBox() {
     : ib.confirm ? '<p class="miss">위 글을 CTO 데스크로 보냅니다. 보낸 글은 고치거나 지울 수 없습니다.</p><div class="acts"><button class="gold" data-ib="yes">확인, 보냅니다</button><button data-ib="no">취소</button></div>'
     : `<button class="gold" data-ib="ask" ${ib.busy ? "disabled" : ""}>${ib.busy ? "보내는 중…" : "CTO 데스크로 바로 보내기(시험)"}</button>`;
   const recent = ib.recent === null ? '<p class="miss">최근 보낸 글: 확인 필요</p>' : ib.recent.length ? ib.recent.map(m => `<div class="row">${esc(m.text)}<small>${esc(stamp(m.at / 1000))}</small></div>`).join("") : "<p>보낸 글 없음</p>";
-  return `<div class="card send">${title}<p class="miss">비밀번호·키·계정 값은 입력하지 마세요. 여기서 보낸 글은 승인으로 처리되지 않습니다(게시·결제·계정·배포·삭제 등은 CTO 채팅에서 다시 확인).</p>`
+  return `<div class="card send direct">${title}<p><b>이 칸만 오피스가 전송합니다</b> (받는 곳: CTO 데스크 하나)</p><p class="miss">비밀번호·키·계정 값은 입력하지 마세요. 여기서 보낸 글은 승인으로 처리되지 않습니다(게시·결제·계정·배포·삭제 등은 CTO 채팅에서 다시 확인).</p>`
     + `<textarea id="cto" maxlength="500" aria-label="CTO 데스크에 보낼 글" placeholder="500자까지" ${ib.confirm || ib.busy ? "readonly" : ""}>${esc(ib.text)}</textarea><small id="ctoN">${ib.text.length}/500</small>${buttons}<p role="status">${esc(ib.status)}</p>`
     + `<h3>최근 보낸 글 5개</h3>${recent}<button data-ib="reload">다시 불러오기</button></div>`;
 }
@@ -84,9 +84,9 @@ let sendTo = "", sendText = "", sendNote = "";
 function sendBox() {
   const names = chatList().map(c => c.name);
   if (sendTo && !names.includes(sendTo)) sendTo = "";
-  return `<div class="card send"><h3>채팅에 지시 보내기</h3><select id="msgTo" aria-label="보낼 채팅"><option value="">보낼 채팅 고르기</option>${names.map(n => `<option value="${esc(n)}" ${n === sendTo ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`
-    + `<textarea id="msg" aria-label="보낼 글" placeholder="지시를 입력하세요 (키보드 받아쓰기 가능)">${esc(sendText)}</textarea><button class="gold" data-send>Claude로 보내기 (복사 후 열기)</button>`
-    + `<p id="sendNote">${esc(sendNote)}</p><small>오피스가 직접 보내지 않습니다. 열린 claude.ai/code 목록에서 고른 채팅을 누르고 <b>붙여넣어 보내세요</b>.</small></div>`;
+  return `<div class="card send manual"><h3>다른 채팅: 복사해서 직접 보내기</h3><select id="msgTo" aria-label="보낼 채팅"><option value="">보낼 채팅 고르기</option>${names.map(n => `<option value="${esc(n)}" ${n === sendTo ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`
+    + `<textarea id="msg" aria-label="보낼 글" placeholder="지시를 입력하세요 (키보드 받아쓰기 가능)">${esc(sendText)}</textarea><button data-send>복사하고 Claude 열기</button>`
+    + `<p id="sendNote">${esc(sendNote)}</p><small><b>자동 전송 아님.</b> 열린 화면에서 채팅 선택 → 붙여넣기 → 전송. 고른 채팅으로 바로 가기: 미지원.</small></div>`;
 }
 /* 글이나 채팅을 바꾸면 이전 「복사했습니다」 안내는 더 맞지 않으므로 지운다 */
 function clearSendNote() { sendNote = ""; const el = $("#sendNote"); if (el) el.textContent = ""; }
