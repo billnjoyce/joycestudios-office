@@ -7,6 +7,7 @@
   <div class="logo"><i></i><b>JOYCE STUDIOS</b><span>OFFICE</span></div>
   <div class="clock"><b id="clock">--:--</b><span id="phase">불러오는 중</span></div>
   <div class="ctl">
+    <button id="bTodo" class="gold">✅ 할 일<b id="todoN">?</b></button>
     <button id="bLight" title="사무실 조명">💡 자동</button>
     <button id="bBoard" class="gold">📈 현황판</button>
   </div>
@@ -20,12 +21,13 @@
     <div class="note">표시는 채팅 활동 시각·회의록·산출물 파일 기록 기준입니다(근거 없는 상태는 표시하지 않음) · <span id="built"></span> <b id="warn" hidden></b> <b id="stale" hidden>· ⚠ 오늘 자료가 아닙니다</b> <button id="bForget" title="로그아웃">로그아웃</button></div>
   </section>
   <aside>
-    <nav id="tabs"><button data-t="live" class="on">현황</button><button data-t="staff">직원</button><button data-t="goal">목표</button><button data-t="docs">문서</button><button data-t="plan">일정·결정</button><button data-t="past">기록</button><button data-t="deploy">배포</button></nav>
+    <nav id="tabs"><button data-t="live" class="on">현황</button><button data-t="chat">채팅</button><button data-t="staff">직원</button><button data-t="goal">목표</button><button data-t="docs">문서</button><button data-t="plan">일정·결정</button><button data-t="past">기록</button><button data-t="deploy">배포</button></nav>
     <div id="panel"></div>
   </aside>
 </main>
 <div id="board" hidden></div>
+<div id="todo" hidden></div>
 <div id="lights" hidden></div>
 <div id="gate"><div><h2>🔒 Joyce Studios 오피스</h2><p id="gateMsg">확인 중…</p><p><button id="bLogin" class="gold">Google로 로그인</button></p></div></div>
-<script src="version.js"></script><script src="office.js"></script><script src="sprites.js"></script><script src="ui.js"></script><script type="module" src="source.js"></script>
+<script src="version.js"></script><script src="office.js"></script><script src="sprites.js"></script><script src="today.js"></script><script src="ceo.js"></script><script src="ui.js"></script><script type="module" src="source.js"></script>
 </body></html>

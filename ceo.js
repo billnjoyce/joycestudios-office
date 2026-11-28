@@ -1,0 +1,118 @@
+/* CEO 화면: 「내가 할 일」(승인 대기·답 필요 채팅), 「채팅」 목록, 「사용량·요금」.
+   이 화면은 아무것도 보내거나 승인하지 않는다. 문구를 만들어 복사하고, 보내기는 공식 Claude 화면에서 CEO가 한다 */
+const CLAUDE_URL = "https://claude.ai/code";
+const openLink = `<a class="btn gold" href="${CLAUDE_URL}" target="_blank" rel="noopener noreferrer">Claude에서 열기</a>`;
+const chatsKnown = () => !!(D && D.presence && D.presence.checked);
+const chatList = () => (D && D.presence && D.presence.chats) || [];
+const ago = sec => { if (!sec) return "확인 필요"; const m = Math.max(0, Math.floor((Date.now() / 1000 - sec) / 60)); return m < 1 ? "방금" : m < 60 ? m + "분 전" : m < 1440 ? Math.floor(m / 60) + "시간 전" : Math.floor(m / 1440) + "일 전"; };
+const stamp = sec => sec ? new Intl.DateTimeFormat("ko-KR", {timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23"}).format(sec * 1000) : "확인 필요";
+const isoStamp = s => s ? stamp(Date.parse(s) / 1000) : "확인 필요";
+
+/* ---------- 사용량·요금 ---------- */
+function usageCard() {
+  const u = D && D.presence && D.presence.usage;
+  if (!u) return `<div class="card usage"><h3>사용량·요금</h3>${UNKNOWN}</div>`;
+  const now = Date.now(), old = !u.checked || now - Date.parse(u.checked) > 3600000;
+  return `<div class="card usage"><h3>사용량·요금</h3>` + (u.windows.map(w => {
+    const passed = w.resetsAt && Date.parse(w.resetsAt) <= now, v = passed ? null : w.percentUsed;
+    return `<div class="goal"><span>${esc(w.label)}</span><div class="bar"><i style="width:${v === null ? 0 : v}%"></i></div><em>${v === null ? "확인 필요" : v + "%"}</em></div><small>${passed ? "초기화 시각이 지나 새 값 확인 필요" : "초기화 " + esc(isoStamp(w.resetsAt))}</small>`;
+  }).join("") || UNKNOWN)
+    + `<p>추가 사용(유료): <b>${u.extra === true ? "켜짐" : u.extra === false ? "꺼짐" : "확인 필요"}</b></p><small class="${old ? "miss" : ""}">${old ? "⚠ 1시간 넘게 지난 값 · " : ""}확인 시각 ${esc(isoStamp(u.checked))}${u.source ? " · " + esc(u.source) : ""} · 실시간 값이 아닙니다</small></div>`;
+}
+
+/* ---------- 채팅 ---------- */
+function chatState(c) {
+  const out = [];
+  if (c.need) out.push('<span class="tag need">답 필요</span>');
+  if (!presenceFresh()) out.push('<span class="tag">상태 확인 필요</span>');
+  else if (c.last && D.presence.checked - c.last <= 600) out.push('<span class="tag t">작업 중</span>');
+  return out.join("");
+}
+const chatRow = c => `<div class="card chat"><div>${chatState(c)}<b>${esc(c.name)}</b><small>마지막 활동 ${esc(stamp(c.last))} (${esc(ago(c.last))})</small></div><div class="acts"><button data-copy="${esc(c.name)}">이름 복사</button>${openLink}</div></div>`;
+const linkNote = `<p class="note2">「Claude에서 열기」는 채팅 목록(claude.ai/code)을 엽니다. 특정 채팅으로 바로 가지 않으므로 복사한 이름으로 찾아 들어가세요. 이 Mac의 채팅은 Remote Control에 연결된 것만 목록에 보이고 Mac이 켜져 있어야 합니다. 휴대폰에서 Claude 앱으로 바로 열리는지는 확인 필요입니다.</p>`;
+function chatsView() {
+  const list = chatList(), sections = [...new Set(list.map(c => c.section))];
+  return usageCard() + `<h3>채팅 (확인 시각 ${esc(stamp(D.presence && D.presence.checked))})</h3>` + linkNote
+    + (chatsKnown() ? sections.map(s => { const rows = list.filter(c => c.section === s), n = rows.filter(c => c.need).length;
+      return `<details class="sec" data-sec="${esc(s)}" ${openSections.has(s) ? "open" : ""}><summary>${esc(s)} <small>${rows.length}개${n ? " · 답 필요 " + n : ""}</small></summary>${rows.map(chatRow).join("")}</details>`; }).join("") : UNKNOWN)
+    + `<p style="color:var(--sub)">섹션은 회사 채팅 주소록 기준, 섹션 안은 제목순입니다. 주소록에 없는 채팅(예약 작업 등)은 나오지 않습니다. 「작업 중」은 최근 10분 활동, 「답 필요」는 앱이 마지막 차례를 막힘(할 일 있음)으로 표시한 경우만입니다. 대화 내용은 싣지 않습니다.</p>`;
+}
+const openSections = new Set();
+
+/* ---------- 내가 할 일 ---------- */
+const TYPES = {ok: "승인", hold: "보류", fix: "수정 요청"};
+const picked = new Set(), drafts = {}, editing = new Set();
+let todoSig = "";
+const todoKey = x => x.no + "|" + x.item.slice(0, 40);
+function todoGroups() {
+  const items = (D.board.todo || []), today = kstNow().day, active = items.filter(x => !x.held);
+  const byDate = (a, b) => a.date.localeCompare(b.date);
+  return {over: active.filter(x => x.date && x.date < today).sort(byDate), soon: active.filter(x => x.date && x.date >= today).sort(byDate),
+    open: active.filter(x => !x.date), held: items.filter(x => x.held), need: chatList().filter(c => c.need).sort((a, b) => b.last - a.last)};
+}
+const todoCount = () => { if (!D || !D.board.todoKnown) return null; const g = todoGroups(); return {all: g.over.length + g.soon.length + g.open.length + g.need.length, over: g.over.length, need: g.need.length}; };
+const subject = x => `승인 대기 ${x.no}${x.dept ? " (" + x.dept + (x.due ? ", 기한 " + x.due : "") + ")" : x.due ? " (기한 " + x.due + ")" : ""}${x.hidden ? "" : " 「" + (x.item.length > 80 ? x.item.slice(0, 80) + "…" : x.item) + "」"}`;
+const phrase = (x, type) => `${subject(x)}: ${type === "ok" ? "승인합니다." : type === "hold" ? "보류합니다. 사유: " : "수정 요청합니다. 바꿀 내용: "}`;
+const editor = key => `<textarea data-draft="${esc(key)}" aria-label="보낼 문구">${esc(drafts[key])}</textarea><div class="acts"><button class="gold" data-copydraft="${esc(key)}">문구 복사</button>${openLink}</div><small>복사만 합니다. 붙여넣어 보내야 전달됩니다.</small>`;
+function todoCard(x, over) {
+  const key = todoKey(x), row = (k, v) => v ? `<p><span>${k}</span> ${esc(v)}</p>` : "";
+  return `<div class="card todo ${over ? "over" : ""}"><label><input type="checkbox" data-pick="${esc(key)}" ${picked.has(key) ? "checked" : ""}><span class="tag">${esc(x.no)}</span><b>${over ? "기한 지남 · " : x.date === kstNow().day ? "오늘 · " : ""}${esc(x.due)}</b> ${esc(x.dept)}</label>`
+    + `<p class="what">${esc(x.item)}</p>${row("권장", x.advice)}${row("할 일", x.action)}${row("비용", x.cost)}`
+    + `<div class="acts">${Object.entries(TYPES).map(([t, n]) => `<button data-make="${t}" data-key="${esc(key)}">${n} 문구</button>`).join("")}</div>${editing.has(key) ? editor(key) : ""}</div>`;
+}
+function needCard(c) {
+  const key = "chat|" + c.name;
+  return `<div class="card todo"><div><span class="tag need">답 필요</span><b>${esc(c.name)}</b><small>마지막 활동 ${esc(stamp(c.last))} (${esc(ago(c.last))}) · 무엇을 묻는지는 채팅에서 확인</small></div><div class="acts"><button data-copy="${esc(c.name)}">이름 복사</button><button data-reply="${esc(key)}">답 문구 쓰기</button>${openLink}</div>${editing.has(key) ? editor(key) : ""}</div>`;
+}
+function drawTodo() {
+  const el = $("#todo"), g = todoGroups(), known_ = D.board.todoKnown, top = el.scrollTop;
+  const sec = (title, rows, html) => rows.length ? `<h3>${title} ${rows.length}건</h3>${rows.map(html).join("")}` : "";
+  const bulk = picked.size ? `<div id="bulk"><b>${picked.size}건 선택</b>${Object.entries(TYPES).map(([t, n]) => `<button data-bulk="${t}">${n} 문구</button>`).join("")}<button data-clear>선택 해제</button>${editing.has("bulk") ? editor("bulk") : ""}</div>` : "";
+  el.innerHTML = `<div class="bh"><h1>✅ 내가 할 일</h1><div class="sp"></div><button data-tclose class="gold">사무실로 ✕</button></div><div class="todowrap">`
+    + `<p>승인 대기 목록 ${esc(D.board.todoSource || "확인 필요")} · 화면 자료 ${esc(D.built)}. 여기서는 승인·전송되지 않습니다. 문구를 복사해 「00 CEO」 또는 「03 전 부서 지시」 채팅에 보내세요.</p>`
+    + (known_ ? "" : `<p class="miss">확인 필요: 승인 대기 목록을 읽지 못했습니다.</p>`)
+    + (known_ ? sec("⚠ 기한 지난 승인 대기", g.over, x => todoCard(x, true)) : "")
+    + (chatsKnown() ? sec("답이 필요한 채팅", g.need, needCard) || "<p>답 필요 표시가 있는 채팅 0개</p>" : `<p class="miss">답이 필요한 채팅: 확인 필요</p>`)
+    + (known_ ? sec("기한순", g.soon, x => todoCard(x)) + sec("기한 미정", g.open, x => todoCard(x))
+      + (g.held.length ? `<details class="sec" data-sec="held" ${openSections.has("held") ? "open" : ""}><summary>보류 중 ${g.held.length}건 (개수 배지에서 제외)</summary>${g.held.map(x => todoCard(x)).join("")}</details>` : "") : "")
+    + linkNote + `</div>` + bulk;
+  el.scrollTop = top;
+}
+/* 화면이 새 자료를 받거나 시간이 흐를 때: 배지는 늘 갱신, 열린 목록은 내용이 달라졌고 글을 쓰는 중이 아닐 때만 다시 그린다 */
+function ceoRefresh() {
+  if (!D) return;
+  const n = todoCount(), badge = $("#todoN");
+  badge.textContent = n ? n.all : "?"; badge.classList.toggle("over", !!(n && n.over));
+  const el = $("#todo"); if (el.hidden) return;
+  const sig = JSON.stringify([D.board.todo, chatList().map(c => [c.name, c.need, c.last]), D.built, kstNow().day]);
+  if (sig !== todoSig && !(document.activeElement && document.activeElement.tagName === "TEXTAREA")) { todoSig = sig; drawTodo(); }
+}
+function openTodo() { if (!D) return; todoSig = ""; $("#todo").hidden = false; drawTodo(); }
+function todoSummary() {
+  const n = todoCount();
+  return `<button class="gold todo-sum" data-todo>✅ 내가 할 일 ${n ? `${n.all}건 · 기한 지남 ${n.over} · 답 필요 ${chatsKnown() ? n.need : "확인 필요"}` : "확인 필요"}</button>`;
+}
+async function copyText(text, button) {
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; }
+  catch (e) { const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select(); try { ok = document.execCommand("copy"); } catch (e2) {} t.remove(); }
+  const was = button.textContent; button.textContent = ok ? "복사했습니다" : "복사 실패 · 직접 선택";
+  setTimeout(() => { button.textContent = was; }, 1800);
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const d = b.dataset;
+  if (d.copy !== undefined) copyText(d.copy, b);
+  else if (d.copydraft !== undefined) copyText(drafts[d.copydraft] || "", b);
+  else if (b.id === "bTodo" || d.todo !== undefined) openTodo();
+  else if (d.tclose !== undefined) $("#todo").hidden = true;
+  else if (d.make) { const x = (D.board.todo || []).find(i => todoKey(i) === d.key); if (x) { drafts[d.key] = phrase(x, d.make); editing.add(d.key); drawTodo(); } }
+  else if (d.reply !== undefined) { if (!editing.has(d.reply)) drafts[d.reply] = ""; editing.add(d.reply); drawTodo(); }
+  else if (d.bulk) { drafts.bulk = (D.board.todo || []).filter(x => picked.has(todoKey(x))).map(x => "- " + phrase(x, d.bulk)).join("\n"); editing.add("bulk"); drawTodo(); }
+  else if (d.clear !== undefined) { picked.clear(); editing.delete("bulk"); drawTodo(); }
+});
+document.addEventListener("input", e => { const k = e.target.dataset && e.target.dataset.draft; if (k !== undefined) drafts[k] = e.target.value; });
+document.addEventListener("change", e => { const k = e.target.dataset && e.target.dataset.pick; if (k === undefined) return; if (e.target.checked) picked.add(k); else picked.delete(k); editing.delete("bulk"); drawTodo(); });
+/* details 의 펼침 상태는 다시 그려도 유지 */
+document.addEventListener("toggle", e => { const s = e.target.dataset && e.target.dataset.sec; if (s !== undefined) { if (e.target.open) openSections.add(s); else openSections.delete(s); } }, true);
+addEventListener("keydown", e => { if (e.key === "Escape") $("#todo").hidden = true; });

@@ -1,6 +1,6 @@
 /* Joyce Studios 도트 오피스 — 지도·캐릭터·근무 상태·그리기 (자체 제작 그래픽) */
 const S = 2, AX = 640, PER_BAND = 7, SIDE = 3;
-let W = 1480, H = 1144, CORR = [], DEPTS = [], CEO_DEPTS = [], TV = {x: 300, y: 561, w: 200, h: 22}, DOOR = [0, 0], LAYOUT = null;
+let HQS = [], W = 1480, H = 1144, CORR = [], DEPTS = [], CEO_DEPTS = [], TV = {x: 300, y: 561, w: 200, h: 22}, DOOR = [0, 0], LAYOUT = null;
 const COLOR = {"경영진": "#2f3542", "비서실": "#b8446b"};
 /* 배경색 위 글자색: 검정·흰색 중 대비가 큰 쪽(둘 중 하나는 항상 4.5:1 이상) */
 function inkOn(hex) { const [r, g, b] = [1, 3, 5].map(i => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }); const l = .2126 * r + .7152 * g + .0722 * b; return 1.05 / (l + .05) >= (l + .05) / .05 ? "#ffffff" : "#000000"; }
@@ -8,6 +8,42 @@ function inkOn(hex) { const [r, g, b] = [1, 3, 5].map(i => { const v = parseInt(
 function colorOf(name) { const h = (hash(name) % 360) / 360, s = .55, l = .55, a = s * Math.min(l, 1 - l);
   return "#" + [0, 8, 4].map(n => { const k = (n + h * 12) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, "0"); }).join(""); }
 const AREAS = {};
+/* 실 안의 자리: 실장·본부장 먼저, 그다음 팀별 묶음(팀장 먼저). 팀 묶음은 한 줄(3칸)에 들어가면 쪼개지 않는다 */
+function teamsOf(members) {
+  const rank = p => ({본부장: 0, 실장: 0, 팀장: 1})[p.rank] ?? 2, out = new Map();
+  for (const p of members.slice().sort((a, b) => (rank(a) > 0) - (rank(b) > 0))) {
+    const lead = rank(p) === 0, key = lead ? "lead|" + p.id : "team|" + (p.team || "");
+    if (!out.has(key)) out.set(key, {label: p.team || (lead ? p.rank : ""), who: []});
+    out.get(key).who.push(p);
+  }
+  return [...out.values()].map(g => ({label: g.label, who: g.who.sort((a, b) => rank(a) - rank(b))}));
+}
+const SEAT0 = 80, PITCH = 88;
+function seating(members) {
+  const seats = {}, boxes = []; let row = 0, col = 0;
+  for (const g of teamsOf(members)) {
+    const n = g.who.length;
+    if (col && col + Math.min(n, 3) > 3) { row++; col = 0; }
+    boxes.push({label: g.label, col, row, cols: Math.min(n, 3), rows: Math.ceil(n / 3)});
+    g.who.forEach((p, i) => { seats[p.id] = [38 + ((col + i % 3) % 3) * 62, SEAT0 + (row + Math.floor(i / 3)) * PITCH]; });
+    if (n > 3) { row += Math.ceil(n / 3); col = 0; } else { col += n; if (col >= 3) { row++; col = 0; } }
+  }
+  const rows = row + (col ? 1 : 0);
+  return {seats, boxes, bottom: rows ? SEAT0 + (rows - 1) * PITCH + 28 : 40};
+}
+/* 본부를 통로 왼쪽(3칸)·오른쪽(4칸)에 통째로 채운다 */
+function pack(depts, groups) {
+  const blocks = [];
+  for (const d of depts) { const g = groups[d] || "", last = blocks[blocks.length - 1]; if (g && last && last.g === g && last.list.length < 4) last.list.push(d); else blocks.push({g, list: [d]}); }
+  const bands = [];
+  for (const b of blocks) {
+    const n = b.list.length, fits = band => [0, 1].find(side => (side ? 4 : 3) - band[side].reduce((s, x) => s + x.list.length, 0) >= n);
+    let band = bands.find(x => fits(x) !== undefined);
+    if (!band) bands.push(band = [[], []]);
+    band[fits(band)].push(b);
+  }
+  return bands;
+}
 function area(id, x, y, w, h, corr, floor, label) {
   const top = CORR[corr] < y;
   AREAS[id] = {id, x, y, w, h, corr, floor, label, doorX: x + 10, inY: top ? y + 26 : y + h - 10, top};
@@ -19,16 +55,15 @@ const SPOTS = {};
 const ZONE = {meet: "meet", meet2: "meet2", ceo: "ceo", dining: "dining", cafeQ: "cafe", cafeSeat: "cafe", stall: "wc", sink: "wc", water: "support", print: "support", parcel: "support", plant: "support", wb: "support", snack: "rest", phone: "rest", stretch: "rest", nap: "rest"};
 /* 부서 목록과 인원으로 지도를 만든다. 임원실·회의실·카페 등 고정 시설은 그대로, 부서 구역만 늘고 준다.
    people 은 {dept, kind} 목록. 한 줄에 부서 7칸(통로 왼쪽 3, 오른쪽 4), 사람이 많으면 그 줄이 높아진다. */
-function layout(depts, people, ceoDepts = []) {
-  const count = d => people.filter(p => p.dept === d && (p.kind === "head" || p.kind === "staff")).length;
-  const key = depts.map(d => d + ":" + count(d)).join("|");
+function layout(depts, people, ceoDepts = [], groups = {}) {
+  const inside = d => people.filter(p => p.dept === d && (p.kind === "head" || p.kind === "staff"));
+  const key = depts.map(d => d + ":" + (groups[d] || "") + ":" + inside(d).map(p => p.id + "/" + (p.rank || "") + "/" + (p.team || "")).join(",")).join("|");
   CEO_DEPTS = ceoDepts;
   if (key === LAYOUT) return false;
-  LAYOUT = key; DEPTS = depts.slice();
+  LAYOUT = key; DEPTS = depts.slice(); HQS = [];
   for (const k of Object.keys(AREAS)) delete AREAS[k];
   for (const d of DEPTS) { COLOR[d] = colorOf(d); ZONE[d] = d; }
-  const bands = [];
-  for (let i = 0; i < DEPTS.length; i += PER_BAND) bands.push(DEPTS.slice(i, i + PER_BAND));
+  const bands = pack(DEPTS, groups);
   CORR = [232];
   area("ceo", 16, 16, 208, 192, 0, "#6b4f3a", "CEO · CTO 집무실");
   area("coo", 224, 16, 168, 192, 0, "#5d5a48", "COO 집무실");
@@ -37,10 +72,18 @@ function layout(depts, people, ceoDepts = []) {
   area("meet2", 984, 16, 480, 192, 0, "#405a52", "프로젝트 회의실");
   let y = 256;
   bands.forEach((band, r) => {
-    /* 마지막 줄 아래에 방문자 자리가 남도록 (인원/3 + 1)줄 */
-    const h = Math.max(292, ...band.map(d => (Math.floor(count(d) / 3) + 1) * 66 + 28));
-    band.forEach((d, c) => area(d, c < SIDE ? 16 + c * 200 : 664 + (c - SIDE) * 200, y, 200, h, r, "#8d8777", d));
-    CORR.push(y + h + 24); y += h + 48;
+    const all = band.flat().flatMap(b => b.list), plans = Object.fromEntries(all.map(d => [d, seating(inside(d))]));
+    const head = band.flat().some(b => b.g) ? 24 : 0;
+    /* 맨 아래에 방문자 자리 여백 */
+    const h = Math.max(292, ...all.map(d => plans[d].bottom + 54));
+    band.forEach((blocks, side) => { let c = 0; for (const b of blocks) {
+      const x = side ? 664 + c * 200 : 16 + c * 200;
+      if (b.g) HQS.push({name: b.g, x, y, w: b.list.length * 200, rooms: b.list.length});
+      for (const d of b.list) { const left = side ? 664 + c * 200 : 16 + c * 200;
+        area(d, left, y + head, 200, h, r, "#8d8777", d === b.g ? "본부장실" : d);
+        Object.assign(AREAS[d], {hq: b.g, plan: plans[d]}); c++; }
+    } });
+    CORR.push(y + head + h + 24); y += head + h + 48;
   });
   const f = CORR.length - 1;
   area("dining", 16, y, 360, 192, f, "#8a6a4a", "구내식당");
@@ -82,9 +125,8 @@ const Office = {
   people: [], byId: {}, minute: 600, live: true, paused: false, selected: null, data: null,
   load(data) {
     this.data = data;
-    const moved = layout(data.depts, data.people, data.ceoDepts || []);
+    const moved = layout(data.depts, data.people, data.ceoDepts || [], data.groups || {});
     const old = moved ? {} : this.byId; this.byId = {};
-    const seats = {};
     this.people = data.people.map(p => {
       const a = Object.assign({}, p);
       const home = p.kind === "ceo" ? "ceo" : p.kind === "coo" ? "coo" : p.kind === "sec" ? "sec" : p.dept;
@@ -92,7 +134,7 @@ const Office = {
       if (p.kind === "ceo") seat = [ar.x + 104, ar.y + 108];
       else if (p.kind === "coo") seat = [ar.x + 84, ar.y + 108];
       else if (p.kind === "sec") seat = [ar.x + 60, ar.y + 108];
-      else { const n = seats[home] = (seats[home] ?? -1) + 1; seat = [ar.x + 38 + (n % 3) * 62, ar.y + 62 + Math.floor(n / 3) * 66]; }
+      else { const s = ar.plan && ar.plan.seats[p.id]; seat = s ? [ar.x + s[0], ar.y + s[1]] : [ar.x + 60, ar.y + 108]; }
       a.home = known; a.seat = seat; a.look = look(p);
       const o = old[p.id];
       Object.assign(a, o ? {x: o.x, y: o.y, area: o.area, path: o.path, key: o.key, state: o.state, slot: o.slot, hidden: o.hidden} : {x: seat[0], y: seat[1], area: home, path: [], key: "", state: null, slot: null, hidden: false});
@@ -121,11 +163,16 @@ const Office = {
     if (st.to === "desk" || st.to === p.home) { p.slot = null; return [p.home, p.seat]; }
     if (st.to === "lobby") { p.slot = null; return ["lobby", DOOR]; }
     const want = st.to;
+    if (want === "meet") { /* 회의 자리는 이력과 상관없이 참석자 id 순서로 정한다 → 모든 기기에서 같다 */
+      const i = this.people.filter(q => q.state && q.state.to === want).map(q => q.id).sort().indexOf(p.id), key = i < SPOTS.meet.length ? "meet" : "meet2", k = i < SPOTS.meet.length ? i : i - SPOTS.meet.length;
+      if (k < SPOTS[key].length) { p.slot = {want, key, i: k}; return [ZONE[key], SPOTS[key][k]]; }
+    }
     if (p.slot && p.slot.want === want) return [ZONE[p.slot.key], SPOTS[p.slot.key][p.slot.i]];
     p.slot = null;
     for (const key of [want].concat(OVERFLOW[want] || [])) {
       const used = new Set(this.people.filter(q => q.slot && q.slot.key === key).map(q => q.slot.i)), n = SPOTS[key].length;
-      const start = key === "meet" || key === "meet2" ? (p.kind === "head" || p.kind === "ceo" ? 0 : 1) : hash(p.id) % n;
+      /* 모든 기기에서 같은 자리: 같은 회의에 있는 사람의 id 순서 */
+      const start = key === "meet" || key === "meet2" ? this.people.filter(q => q.state && q.state.to === want).map(q => q.id).sort().indexOf(p.id) % n : hash(p.id) % n;
       for (let k = 0; k < n; k++) { const i = (start + k) % n; if (!used.has(i)) { p.slot = {want, key, i}; return [ZONE[key], SPOTS[key][i]]; } }
     }
     /* 빈칸이 없으면 자리에 남는다(표시 상태도 업무로) */
@@ -224,9 +271,18 @@ function drawMap(c, t, night) {
     for (let i = 0; i < (a.w - 96) / 40; i++) { px(c, a.x + 52 + i * 40, a.y + 104, 14, 10, "#e9edf5"); px(c, a.x + 55 + i * 40, a.y + 107, 8, 1, "#667"); }
     px(c, a.x + a.w - 70, a.y + 40, 40, 22, "#e9edf5"); for (let i = 0; i < 4; i++) { const h = 4 + (i * 5 + Math.floor(t)) % 13; px(c, a.x + a.w - 64 + i * 8, a.y + 59 - h, 5, h, "#4aa3df"); } }
   /* 부서 가구: 아래쪽 빈 공간에 책장·화이트보드·정수기·액자(부서마다 다름) */
-  DEPTS.forEach((d, i) => { const a = AREAS[d], col = COLOR[d], n = Office.people.filter(p => p.home === d).length, y = a.h - 42;
+  /* 본부 구역: 실 묶음을 본부 색 테두리와 이름 띠로 감싼다(이름은 실마다 반복해 좁은 화면에서도 보인다) */
+  for (const q of HQS) { const col = colorOf(q.name), h = Math.max(...DEPTS.filter(d => AREAS[d].hq === q.name && AREAS[d].x >= q.x && AREAS[d].x < q.x + q.w && AREAS[d].y === q.y + 24).map(d => AREAS[d].h)) + 24;
+    px(c, q.x, q.y, q.w, 22, col); for (let i = 0; i < q.rooms; i++) text(c, "▣ " + q.name, q.x + i * 200 + 100, q.y + 12, inkOn(col), 12);
+    c.strokeStyle = col; c.lineWidth = 6; c.strokeRect(q.x - 3, q.y - 1, q.w + 6, h + 4); }
+  /* 팀 묶음 */
+  for (const d of DEPTS) { const a = AREAS[d];
+    for (const b of a.plan.boxes) { const x = a.x + 7 + b.col * 62, y = a.y + SEAT0 - 58 + b.row * PITCH, w = b.cols * 62, h = (b.rows - 1) * PITCH + 88;
+      px(c, x + 1, y, w - 2, h, "#ffffff1c"); c.strokeStyle = COLOR[d]; c.lineWidth = 1; c.strokeRect(x + 1.5, y + .5, w - 3, h - 1);
+      if (b.label) { px(c, x + 1, y, w - 2, 12, "#10131cd9"); c.font = `700 8.5px -apple-system,"Apple SD Gothic Neo",sans-serif`; c.fillStyle = "#ffe29a"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(b.label, x + w / 2, y + 6.5, w - 6); } } }
+  DEPTS.forEach((d, i) => { const a = AREAS[d], col = COLOR[d], y = a.h - 42;
     plant(c, a.x + 189, a.y + a.h - 14);
-    if (Math.ceil(n / 3) * 66 + 30 > y) return;
+    if (a.plan.bottom + 4 > y) return;
     if (i % 3 === 0) shelf(c, a.x + 70, a.y + y, col); else if (i % 3 === 1) board(c, a.x + 68, a.y + y - 2, col, i); else frame(c, a.x + 78, a.y + y + 2, col);
     if (i % 2) cooler(c, a.x + 118, a.y + y + 8); else plant(c, a.x + 120, a.y + y + 18); });
   /* 구내식당 */
@@ -266,11 +322,12 @@ function screen(c, x, y, t, on) { px(c, x, y - 13, 24, 15, "#1b1f2b"); px(c, x +
 function chart(c, x, y, t) { px(c, x, y, 34, 26, "#f4f1e8"); for (let i = 0; i < 5; i++) px(c, x + 4 + i * 6, y + 22 - 4 - i * 3, 4, 4 + i * 3, "#3fb68b"); }
 
 const ICON = {cafe: "☕", table: "☕", water: "💧", print: "🖨", parcel: "📦", wb: "✏️", plant: "🪴", snack: "🍪", stretch: "💪", stretchDesk: "💪", nap: "💤", phone: "📞", brush: "🪥", wash: "🫧", lunch: "🍚", meet: "💬", chat: "💬", report: "📋", arrive: "👋", leave: "👋", walk: "👀"};
-const roleOf = p => p.short || p.role;
+const roleOf = p => p.rank === "팀장" ? "★ 팀장" : p.short || p.role;
 /* 책상 명패: 이름 + 담당. 자리를 비워도 항상 보인다. 사각형을 돌려준다 */
 function plate(c, p, sel) {
   const [x, y] = p.seat, top = y + 7;
   px(c, x - 30, top, 60, 21, sel ? "#ffcf5c" : p.kind === "staff" ? "#10131ce8" : "#5c1730f0"); px(c, x - 30, top, 60, 2, COLOR[p.dept] || "#ffcf5c");
+  if (p.rank === "팀장") { px(c, x - 30, top, 60, 3, "#ffcf5c"); px(c, x - 30, top, 3, 21, "#ffcf5c"); }
   fitText(c, p.name, x, top + 8, sel ? "#1b1200" : "#fff", 8.5); fitText(c, roleOf(p), x, top + 16.5, sel ? "#3a2b00" : "#b9c3e0", 7.5);
   return [x - 30, top, x + 30, top + 21];
 }

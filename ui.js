@@ -31,6 +31,22 @@ function md(src) {
 /* 책상 팻말과 같은 상태 표시(색·이름) */
 const stateTag = p => { const s = Office.status(p); return `<span class="tag" style="background:${s.color};color:${inkOn(s.color)}">${esc(s.label)}</span>`; };
 const stateLine = p => `${stateTag(p)}${esc((p.state || {}).text || "")}`;
+const orgPath = p => [...new Set([p.hq, p.dept === "경영진" ? "경영진" : p.dept, p.team, p.rank])].filter(Boolean).join(" › ");
+/* 직원 목록: 본부 → 실 → 팀 순서의 제목 아래에 묶는다(검색 중에는 평평하게) */
+function orgList(people) {
+  let hq = null, unit = null, team = null, h = "";
+  const order = ["", ...new Set(DEPTS.map(d => (D.groups || {})[d]).filter(Boolean))], at_ = p => [order.indexOf(p.dept === "경영진" || p.kind === "sec" ? "" : p.hq), DEPTS.indexOf(p.dept)];
+  const sorted = people.map((p, i) => ({p, i, k: at_(p)})).sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.i - b.i).map(x => x.p);
+  const teamKey = p => p.rank === "실장" || p.rank === "본부장" ? "" : p.team;
+  for (const p of sorted) {
+    const top = p.dept === "경영진" || p.kind === "sec" ? "경영진·비서실" : p.hq || p.dept;
+    if (top !== hq) { hq = top; unit = team = null; h += `<h2 class="hq">▣ ${esc(hq)}</h2>`; }
+    if (top !== "경영진·비서실" && p.dept !== unit) { unit = p.dept; team = null; h += `<h3 class="unit">${esc(p.dept === hq ? "본부장실" : p.dept)}</h3>`; }
+    if (top !== "경영진·비서실" && teamKey(p) && teamKey(p) !== team) { team = teamKey(p); h += `<h4 class="team">└ ${esc(team)}</h4>`; }
+    h += personRow(p);
+  }
+  return h;
+}
 function personRow(p) {
   return `<div class="row" data-p="${esc(p.id)}">${stateTag(p)}<b>${esc(p.name)}</b> <span style="color:${COLOR[p.dept]}">■</span> ${esc(p.dept)} · ${esc(p.short || p.role)}<small>${esc((p.state || {}).text || "")}</small></div>`;
 }
@@ -70,6 +86,20 @@ function eventList() {
   if (evKind) h += all.filter(x => x.e.kind === evKind).slice(0, 40).map(({e, i}) => `<div class="row" data-ev="${i}">${esc(e.title)}<small>${esc(e.date)} · ${esc(e.who)}</small></div>`).join("") || known("");
   return h;
 }
+/* 목표 구조(4-5): 지금 → 6개월 차 → 12개월 차 한눈에, 그 아래 월별 경로와 라인별 목표. 계획서 값만, 실적이 없으면 「확인 필요」 */
+const won = v => v === null || v === undefined ? "확인 필요" : "₩" + v.toLocaleString() + "만";
+function goalView(B) {
+  const path = B.goals.path || [], plan = B.goals.plan || [], now = (D.today || "").slice(0, 7), next = path.find(x => x.month >= now);
+  if (!path.length) return known(revenue(B));
+  const sales = (B.tiles || []).find(t => t.k.includes("확인된 매출")), top = Math.max(...path.map(x => x.target));
+  const step = (title, when, value, sub) => `<div class="stage"><span>${title}</span><b>${value}</b><small>${when}${sub ? "<br>" + sub : ""}</small></div>`;
+  const gate = no => path.find(x => x.no === no), when = x => `${x.month.slice(0, 4)}년 ${+x.month.slice(5)}월`;
+  return `<div class="stages">${step("① 지금 (실측·부분)", sales ? esc(sales.k) : "확인 필요", sales ? esc(sales.v) : "확인 필요", "전체 매출은 확인 필요")}`
+    + [[6, "② 6개월 차 관문"], [12, "③ 12개월 차 목표"]].map(([n, t]) => gate(n) ? step(t, when(gate(n)) + " 월매출", won(gate(n).target), "") : "").join("") + `</div>`
+    + `<h3>월별 경로 (월매출 목표)</h3>` + path.map(x => `<div class="goal ${next && next.no === x.no ? "now" : ""}"><span>${x.no}개월 차 · ${x.month.slice(2).replace("-", ".")}${next && next.no === x.no ? " ◀ 다음" : ""}</span><div class="bar"><i style="width:${x.target / top * 100}%"></i></div><em>${won(x.target)}</em></div>`).join("")
+    + `<h3>무엇으로 채우나 (라인별 월매출 목표)</h3>` + known(plan.map(l => `<div class="row"><b>${esc(l.name)}</b> <small>${esc(l.rule)}</small>${l.m12 === null ? `<small>${esc(l.note || "확인 필요")}</small>` : `<small>6개월 차 ${won(l.m6)} → 12개월 차 <b>${won(l.m12)}</b> · 실적 확인 필요</small>`}</div>`).join(""))
+    + `<p class="miss">달성률: 확인 필요 (확인된 매출이 일부라 계산하지 않습니다)</p>`;
+}
 const revenue = B => B.goals.revenue.map(([n, v]) => goalBar(n === "현재" ? "현재(계획서 약치)" : n + " 목표", v, topOf(B.goals.revenue), "₩" + v.toLocaleString() + "만")).join("");
 const goalBar = (n, v, max, label) => `<div class="goal"><span>${esc(n)}</span><div class="bar"><i style="width:${Math.min(100, v / max * 100)}%"></i></div><em>${esc(label)}</em></div>`;
 
@@ -84,7 +114,7 @@ function render() {
     /* 판정할 근거가 없으면 숫자 대신 「확인 필요」. 활동 자료가 낡으면 근무·활동 없음도 세지 않는다 */
     const na = noData(), fresh = presenceFresh(), slots = (D.slots || []).length;
     const stat = (v, n, ok = true) => `<div class="stat">${na || !ok ? '<b style="font-size:13px">확인 필요</b>' : `<b>${v}</b>`}<span>${n}</span></div>`;
-    h += `<h3>지금 사무실 (${hm(Office.minute)}) · 기록 기준</h3><div class="grid">`
+    h += todoSummary() + `<h3>지금 사무실 (${hm(Office.minute)}) · 기록 기준</h3><div class="grid">`
       + stat(cnt("업무"), "업무 중 (대표 포함)", fresh) + stat(cnt("활동 없음"), "활동 없음", fresh) + (fresh ? stat(cnt("확인 필요"), "판정 불가 인원") : "")
       + stat(cnt("회의 중"), "회의 (회의록 시각)", slots > 0) + stat(P.filter(p => (p.works || []).some(w => w.today)).length, "오늘 산출물 인원", D.today === kstNow().day)
       + `</div><p class="miss">${na ? "확인 필요: 자료가 없어 숫자를 표시하지 않습니다." : basis()}</p>`;
@@ -98,9 +128,10 @@ function render() {
     const feed = P.flatMap(p => (p.works || []).filter(w => w.today).map(w => ({p, w}))).sort((a, b) => b.w.time.localeCompare(a.w.time)).slice(0, 25);
     h += `<h3>${esc(day)} 작업 기록 (파일 수정 시각)</h3>` + (feed.map(x => `<div class="row" data-p="${esc(x.p.id)}"><b>${x.w.time}</b> ${esc(x.p.name)}<small>${esc(x.w.title)}</small></div>`).join("") || (na ? UNKNOWN : "<p>기록 없음</p>"));
     if (D.meetings.length) h += `<h3>오늘 회의록</h3>` + D.meetings.map(m => `<div class="row"><span class="tag">${esc(m.dept)}</span>${esc(m.title)}</div>`).join("");
-  } else if (tab === "staff") {
+  } else if (tab === "chat") h += chatsView();
+  else if (tab === "staff") {
     if (person) {
-      h += `<button data-back>← 전체 직원</button><div class="card" style="margin-top:8px"><div class="who"><canvas id="face" width="96" height="120"></canvas><div><b style="font-size:17px">${esc(person.name)}</b><br>${esc(person.role)}<br><span style="color:${COLOR[person.dept]}">■</span> ${esc(person.dept)}${person.engine ? " · " + esc(person.engine) : ""}</div></div><p style="margin-top:8px" id="pstat">${stateLine(person)}</p><small style="color:var(--sub)">${BASIS}</small></div>`;
+      h += `<button data-back>← 전체 직원</button><div class="card" style="margin-top:8px"><div class="who"><canvas id="face" width="96" height="120"></canvas><div><b style="font-size:17px">${esc(person.name)}</b><br>${esc(person.role)}<br><span style="color:${COLOR[person.dept]}">■</span> ${esc(orgPath(person))}${person.engine ? " · " + esc(person.engine) : ""}</div></div><p style="margin-top:8px" id="pstat">${stateLine(person)}</p><small style="color:var(--sub)">${BASIS}</small></div>`;
       const works = person.works || [], today = works.find(w => w.today);
       const line = (k, v) => `<tr><th>${k}</th><td>${v}</td></tr>`;
       h += `<button class="gold" data-mine="${esc(person.id)}" style="width:100%;min-height:44px;margin-bottom:8px">📚 기록 모아 보기</button>`;
@@ -118,8 +149,7 @@ function render() {
     }
   } else if (tab === "goal") {
     const B = D.board;
-    h += `<button class="gold" data-board style="width:100%">📈 큰 현황판 열기</button><h3>월매출 목표 (만 원)</h3>` + known(revenue(B)) + `<div class="row">이번 달 실적(매출 연동) <b>확인 필요</b><small>막대는 계획서의 목표 크기이며 달성률이 아닙니다.</small></div>`;
-    h += `<h3>12개월 차 라인별 목표</h3>` + known(B.goals.lines.map(([n, v]) => goalBar(n, v, topOf(B.goals.lines), "₩" + v.toLocaleString() + "만")).join(""));
+    h += `<button class="gold" data-board style="width:100%">📈 큰 현황판 열기</button>` + goalView(B);
     h += `<h3>출시·콘텐츠 속도 목표</h3>` + known(B.goals.cadence.map(([n, v]) => `<div class="row"><b>${esc(n)}</b> · ${esc(v)}</div>`).join(""));
     h += `<h3>핵심 지표 (${esc(B.metricsDay || "확인 필요")})</h3>` + known(B.tiles.map(k => `<div class="row">${esc(k.k)} <b>${esc(k.v)}</b><small>${esc(k.s)}</small></div>`).join(""));
   } else if (tab === "past") {
@@ -164,6 +194,7 @@ function render() {
     h += `<h3>일정</h3><div class="card md">${i < 0 ? "<p>확인 필요</p>" : md(bodyText(D.docs[i]))}</div>`;
   }
   el.innerHTML = h; el.scrollTop = top;
+  ceoRefresh();
   /* 산출물 본문은 펼칠 때 받는다 */
   if (tab === "staff" && person) el.querySelectorAll("details").forEach((d, k) => { const w = person.works[k]; d.open = !!w.open; d.ontoggle = () => { if (d.open !== !!w.open) { w.open = d.open; if (d.open) render(); } }; });
   list();
@@ -173,7 +204,7 @@ function list() {
   const box = $("#list"); if (!box) return;
   const q = query.trim().toLowerCase();
   if (noData()) box.innerHTML = tab === "staff" ? UNKNOWN : "";
-  else if (tab === "staff") box.innerHTML = Office.people.filter(p => !q || (p.name + p.dept + p.role).toLowerCase().includes(q)).map(personRow).join("") || "<p>결과 없음</p>";
+  else if (tab === "staff") { const found = Office.people.filter(p => !q || (p.name + p.dept + p.role + (p.hq || "") + (p.team || "") + (p.rank || "")).toLowerCase().includes(q)); box.innerHTML = (q ? found.map(personRow).join("") : orgList(found)) || "<p>결과 없음</p>"; }
   else box.innerHTML = D.docs.map((d, i) => ({d, i})).filter(({d}) => q ? (d.title + (d.text || "")).toLowerCase().includes(q) : d.cat === docCat).map(({d, i}) => `<div class="row" data-doc="${i}"><span class="tag">${esc(d.cat)}</span>${esc(d.title)}<small>${esc(d.day)}</small></div>`).join("") || "<p>결과 없음</p>";
 }
 function setTab(t) { tab = t; query = ""; docIdx = null; evSel = null; pickItem = null; depItem = null; document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === t)); $("#panel").scrollTop = 0; render(); }
@@ -213,28 +244,30 @@ function openBoard(period) {
   const days = B.daily.map((_, i) => i === 0 ? B.dailyRange[0] : i === B.daily.length - 1 ? B.dailyRange[1] : "");
   let body = "";
   const none = "<p class=\"miss\">데이터 확인 필요</p>", tbl = (head, rows) => rows.length ? `<table>${head}${t(rows)}</table>` : none;
-  if (period === "일") body = `<div class="box"><h3>일 매출 목표 대비 (실측만)</h3>${B.dailyGoal.length ? `<table><tr><th>타일</th><th>실측</th><th>목표</th><th>달성률</th><th>근거</th></tr>${t(B.dailyGoal)}</table>` : none}</div><div class="box"><h3>Google Play 일별 신규 설치 (최근 14일 · 데이터가 며칠 늦음)</h3>${B.daily.length ? bars(B.daily, days) : none}</div>`;
-  if (period === "월") body = `<div class="box"><h3>월별 신규 설치 (마지막 달은 진행 중)</h3>${B.monthly.length ? bars(B.monthly.map(m => m[1]), B.monthly.map(m => m[0].slice(2).replace("-", "."))) : none}</div><div class="box"><h3>월매출 현재 → 목표</h3>${revenue(B) || none}<p class="miss">월 실적·달성률: 확인 필요 (매출 연동 전)</p><h3 style="margin-top:14px">월간 출시·콘텐츠 목표</h3>${tbl("", B.goals.cadence)}</div>`;
+  if (period === "일") body = `${todayView(B)}<div class="box"><h3>일 매출 목표 대비 (실측만)</h3>${B.dailyGoal.length ? `<table><tr><th>타일</th><th>실측</th><th>목표</th><th>달성률</th><th>근거</th></tr>${t(B.dailyGoal)}</table>` : none}</div><div class="box"><h3>Google Play 일별 신규 설치 (최근 14일 · 데이터가 며칠 늦음)</h3>${B.daily.length ? bars(B.daily, days) : none}</div>`;
+  if (period === "월") body = `<div class="box"><h3>월별 신규 설치 (마지막 달은 진행 중)</h3>${B.monthly.length ? bars(B.monthly.map(m => m[1]), B.monthly.map(m => m[0].slice(2).replace("-", "."))) : none}</div><div class="box"><h3>목표 구조</h3>${goalView(B)}<h3 style="margin-top:14px">월간 출시·콘텐츠 목표</h3>${tbl("", B.goals.cadence)}</div>`;
   if (period === "년") body = `<div class="box"><h3>12개월 파이프라인 · 12개월 차 월매출 ${B.goals.revenue.length ? "₩" + topOf(B.goals.revenue).toLocaleString() + "만" : "확인 필요"}</h3>${B.goals.lines.map(([n, v]) => goalBar(n, v, topOf(B.goals.lines), "₩" + v.toLocaleString() + "만")).join("") || none}<p style="color:var(--sub);margin-top:8px">라인별 실적·연간 달성률: 확인 필요 (매출 연동 전이라 목표만 표시합니다).</p></div><div class="box"><h3>채널 장기 목표</h3>${tbl("", B.goals.channels)}</div>`;
   el.innerHTML = `<div class="bh"><h1>📈 JOYCE STUDIOS 현황판</h1><span>지표 ${esc(B.metricsDay || "확인 필요")} · 빨강 증가 / 파랑 감소 / 노랑 비교 없음</span><div class="sp"></div>${["일", "월", "년"].map(p => `<button data-per="${p}" class="${p === period ? "on" : ""}">${p} 단위</button>`).join("")}<button data-close class="gold">사무실로 ✕</button></div>
     ${D.warn ? `<p class="miss">⚠ ${esc(D.warn)}</p>` : ""}<div class="tiles">${B.tiles.length ? "" : none}${B.tiles.map(k => `<div class="tile ${k.tone}"><span>${esc(k.k)}</span><b>${esc(k.v)}</b><span>${esc(k.s)}</span></div>`).join("")}</div><div class="boxes">${body}
     <div class="box"><h3>CEO 결정 대기 상위 12건</h3>${!decisionsKnown() ? none : B.decisions.length ? `<table><tr><th>번호</th><th>기한</th><th>부서</th><th>항목</th></tr>${t(B.decisions.slice(0, 12).map(x => [x.no, x.due, x.dept, x.item]))}</table>` : "<p>대기 0건</p>"}</div></div>`;
   el.hidden = false;
 }
-$("#board").onclick = e => { if (e.target.dataset.per) openBoard(e.target.dataset.per); if ("close" in e.target.dataset) $("#board").hidden = true; };
+$("#board").onclick = e => { const k = e.target.dataset; if (k.cmp || k.rank) { cmpBasis = k.cmp || cmpBasis; rankKey = k.rank || rankKey; const y = $("#board").scrollTop; openBoard("일"); $("#board").scrollTop = y; } if (e.target.dataset.per) openBoard(e.target.dataset.per); if ("close" in e.target.dataset) $("#board").hidden = true; };
 /* 조명(55): 전체와 구역별(구역은 지도에서 자동). 선택은 이 브라우저에만 저장, 처음은 자동(서울 낮밤) */
 const LIGHT = {auto: "💡 자동", on: "💡 켜짐", off: "🌙 꺼짐"};
 let lamp = {all: "auto", zones: {}};
 try { const v = JSON.parse(localStorage.getItem("office-light")); if (v && LIGHT[v.all]) lamp = {all: v.all, zones: v.zones || {}}; } catch (e) {}
-function light(all, zones = {}) {
+/* remote=true 는 다른 기기에서 온 값: 다시 올리지 않는다 */
+function light(all, zones = {}, remote = false) {
   lamp = {all: LIGHT[all] ? all : "auto", zones}; Office.light = lamp.all; Office.zones = lamp.zones;
+  if (!remote && window.OfficeSync) window.OfficeSync.saveLights(lampBits());
   $("#bLight").textContent = Object.keys(lamp.zones).length ? "💡 구역별" : LIGHT[lamp.all];
   try { localStorage.setItem("office-light", JSON.stringify(lamp)); } catch (e) {}
   if (!$("#lights").hidden) lights();
 }
 function lights() {
   $("#lights").innerHTML = `<div class="lhead"><b>사무실 조명</b><button data-lclose>닫기</button></div><div class="chips">${Object.entries(LIGHT).map(([k, n]) => `<button data-all="${k}" class="${lamp.all === k && !Object.keys(lamp.zones).length ? "on" : ""}">전체 ${n.slice(3)}</button>`).join("")}</div>`
-    + Object.values(AREAS).map(a => { const v = lamp.zones[a.id] || lamp.all; return `<button class="lzone ${v === "off" ? "" : "on"}" data-zone="${esc(a.id)}">${v === "off" ? "🌙" : "💡"} ${esc(a.label)}${lamp.zones[a.id] ? "" : v === "auto" ? " (자동)" : ""}</button>`; }).join("");
+    + Object.values(AREAS).map(a => { const v = lamp.zones[a.id] || lamp.all; return `<button class="lzone ${v === "off" ? "" : "on"}" data-zone="${esc(a.id)}">${v === "off" ? "🌙" : "💡"} ${esc(a.hq ? a.hq + " · " + a.label : a.label)}${lamp.zones[a.id] ? "" : v === "auto" ? " (자동)" : ""}</button>`; }).join("");
 }
 $("#bLight").onclick = () => { $("#lights").hidden = !$("#lights").hidden; if (!$("#lights").hidden) lights(); };
 $("#lights").onclick = e => {
@@ -243,7 +276,20 @@ $("#lights").onclick = e => {
   else if (b.dataset.all) light(b.dataset.all);
   else { const id = b.dataset.zone, now = lamp.zones[id] || lamp.all; light(lamp.all, {...lamp.zones, [id]: now === "off" ? "on" : "off"}); }
 };
-light(lamp.all, lamp.zones);
+light(lamp.all, lamp.zones, true);
+/* 공유 형식: 빈 문자열 = 자동, 그 밖에는 구역 순서대로 1(켜짐)·0(꺼짐) */
+function lampBits() {
+  if (lamp.all === "auto" && !Object.keys(lamp.zones).length) return "";
+  const dayOn = Office.minute >= 450 && Office.minute <= 1170;
+  return Object.keys(AREAS).slice(0, 64).map(id => { const v = lamp.zones[id] || lamp.all; return v === "off" || (v === "auto" && !dayOn) ? "0" : "1"; }).join("");
+}
+window.applyLights = bits => {
+  if (typeof bits !== "string" || !/^[01]{0,64}$/.test(bits)) return;
+  const ids = Object.keys(AREAS);
+  if (!bits) return light("auto", {}, true);
+  if (/^1+$/.test(bits) || /^0+$/.test(bits)) return light(bits[0] === "1" ? "on" : "off", {}, true);
+  light("on", Object.fromEntries(ids.map((id, i) => [id, bits[i] === "0" ? "off" : "on"]).filter(x => x[1] === "off")), true);
+};
 $("#bBoard").onclick = () => D && openBoard("일");
 addEventListener("keydown", e => { if (e.key === "Escape") $("#board").hidden = true; });
 
