@@ -59,15 +59,14 @@ const ZONE = {meet: "meet", meet2: "meet2", ceo: "ceo", dining: "dining", cafeQ:
    people 은 {dept, kind} 목록. 한 줄에 부서 7칸(통로 왼쪽 3, 오른쪽 4), 사람이 많으면 그 줄이 높아진다. */
 function layout(depts, people, ceoDepts = [], groups = {}) {
   const inside = d => people.filter(p => p.dept === d && (p.kind === "head" || p.kind === "staff"));
-  const exec = ["ceo", "sec", "coo"].map(k => (people.find(p => p.kind === k) || {}).hq || "");
-  const key = exec.join(",") + depts.map(d => d + ":" + (groups[d] || "") + ":" + inside(d).map(p => p.id + "/" + (p.rank || "") + "/" + (p.team || "")).join(",")).join("|");
+  const key = depts.map(d => d + ":" + (groups[d] || "") + ":" + inside(d).map(p => p.id + "/" + (p.rank || "") + "/" + (p.team || "")).join(",")).join("|");
   CEO_DEPTS = ceoDepts;
   if (key === LAYOUT) return false;
   LAYOUT = key; DEPTS = depts.slice(); HQS = [];
   for (const k of Object.keys(AREAS)) delete AREAS[k];
   for (const d of DEPTS) { COLOR[d] = colorOf(d); ZONE[d] = d; }
   const bands = pack(DEPTS, groups);
-  const names = [...new Set([exec[0], ...DEPTS.map(d => groups[d]), exec[1], exec[2]].filter(Boolean))];
+  const names = [...new Set(DEPTS.map(d => groups[d]).filter(Boolean))];
   HQ_COLOR = Object.fromEntries(names.map((n, i) => [n, hue((.58 + i / names.length) % 1)]));
   CORR = [256];
   area("ceo", 16, 40, 208, 192, 0, "#6b4f3a", "CEO · CTO 집무실");
@@ -75,9 +74,6 @@ function layout(depts, people, ceoDepts = [], groups = {}) {
   area("coo", 448, 40, 168, 192, 0, "#5d5a48", "COO 집무실");
   area("meet", 664, 40, 320, 192, 0, "#3d5066", "대회의실");
   area("meet2", 984, 40, 480, 192, 0, "#405a52", "프로젝트 회의실");
-  /* 임원실 위의 본부 띠: 대표실·비서실·COO 집무실 각각 그 사람의 본부(자료에 있을 때만). 이웃한 같은 본부는 한 상자 */
-  [["ceo", exec[0]], ["sec", exec[1]], ["coo", exec[2]]].forEach(([id, name]) => { if (!name) return; const a = AREAS[id], last = HQS[HQS.length - 1];
-    if (last && last.name === name && last.x + last.w === a.x) last.w += a.w; else HQS.push({name, x: a.x, y: 16, w: a.w, h: 216}); });
   let y = 280;
   bands.forEach((band, r) => {
     const all = band.flat().flatMap(b => b.list), plans = Object.fromEntries(all.map(d => [d, seating(inside(d))]));
