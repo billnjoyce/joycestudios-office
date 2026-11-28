@@ -68,13 +68,13 @@ function layout(depts, people, ceoDepts = [], groups = {}) {
   const bands = pack(DEPTS, groups);
   const names = [...new Set(DEPTS.map(d => groups[d]).filter(Boolean))];
   HQ_COLOR = Object.fromEntries(names.map((n, i) => [n, hue((.58 + i / names.length) % 1)]));
-  CORR = [256];
-  area("ceo", 16, 40, 208, 192, 0, "#6b4f3a", "CEO · CTO 집무실");
-  area("sec", 224, 40, 224, 192, 0, "#54435a", "비서실");
-  area("coo", 448, 40, 168, 192, 0, "#5d5a48", "COO 집무실");
-  area("meet", 664, 40, 320, 192, 0, "#3d5066", "대회의실");
-  area("meet2", 984, 40, 480, 192, 0, "#405a52", "프로젝트 회의실");
-  let y = 280;
+  CORR = [424];
+  area("ceo", 16, 208, 208, 192, 0, "#6b4f3a", "CEO · CTO 집무실");
+  area("sec", 224, 208, 224, 192, 0, "#54435a", "비서실");
+  area("coo", 448, 208, 168, 192, 0, "#5d5a48", "COO 집무실");
+  area("meet", 664, 208, 320, 192, 0, "#3d5066", "대회의실");
+  area("meet2", 984, 208, 480, 192, 0, "#405a52", "프로젝트 회의실");
+  let y = 448;
   bands.forEach((band, r) => {
     const all = band.flat().flatMap(b => b.list), plans = Object.fromEntries(all.map(d => [d, seating(inside(d))]));
     const head = band.flat().some(b => b.g) ? 24 : 0;
@@ -326,6 +326,19 @@ function chair(c, x, y, col = "#2f364f") { px(c, x - 11, y - 24, 22, 18, col); p
 function screen(c, x, y, t, on) { px(c, x, y - 13, 24, 15, "#1b1f2b"); px(c, x + 2, y - 11, 20, 11, on ? "#8fe3ff" : "#39415a"); if (on) for (let i = 0; i < 3; i++) px(c, x + 4, y - 9 + i * 3, 6 + ((Math.floor(t * 3) + i * 5 + x) % 11), 1, "#235a78"); px(c, x + 10, y + 2, 4, 3, "#1b1f2b"); }
 function chart(c, x, y, t) { px(c, x, y, 34, 26, "#f4f1e8"); for (let i = 0; i < 5; i++) px(c, x + 4 + i * 6, y + 22 - 4 - i * 3, 4, 4 + i * 3, "#3fb68b"); }
 
+/* 전광판 두 장: 왼쪽 2칸(좁은 화면에서 첫 칸이 통째로 보인다), 오른쪽 3칸. 값은 today.js 의 kpiTiles(오늘 지표 파일 그대로) */
+const KPI_AREA = {x: 16, y: 12, w: 1448, h: 184};
+function drawKpi(c) {
+  if (Office.kpiFor !== Office.data) { Office.kpiFor = Office.data; Office.kpis = kpiTiles(Office.data); }
+  const tiles = Office.kpis, box = (x, y, w, t) => {
+    px(c, x, y, w, 76, "#0b101d"); px(c, x, y, 4, 76, t.tone === "up" ? "#ff5d6c" : t.tone === "down" ? "#4d8dff" : "#ffcf5c");
+    const line = (s, ly, size, col) => { c.font = `800 ${size}px -apple-system,"Apple SD Gothic Neo",sans-serif`; c.fillStyle = col; c.textAlign = "left"; c.textBaseline = "middle"; c.fillText(s, x + 12, ly, w - 20); };
+    line(t.k, y + 13, 12, "#b9c3e0"); line(t.v, y + 41, 28, t.tone === "up" ? "#ff7b87" : t.tone === "down" ? "#79a9ff" : "#ffcf5c"); line(t.s, y + 65, 10, "#8e97b3");
+  };
+  px(c, 16, 12, 560, 184, "#252a3a"); px(c, 664, 12, 800, 184, "#252a3a");
+  tiles.slice(0, 4).forEach((t, i) => box(22 + (i % 2) * 276, 18 + Math.floor(i / 2) * 82, 272, t));
+  tiles.slice(4, 10).forEach((t, i) => box(670 + (i % 3) * 264, 18 + Math.floor(i / 3) * 82, 260, t));
+}
 const ICON = {cafe: "☕", table: "☕", water: "💧", print: "🖨", parcel: "📦", wb: "✏️", plant: "🪴", snack: "🍪", stretch: "💪", stretchDesk: "💪", nap: "💤", phone: "📞", brush: "🪥", wash: "🫧", lunch: "🍚", meet: "💬", chat: "💬", report: "📋", arrive: "👋", leave: "👋", walk: "👀"};
 const roleOf = p => p.rank === "팀장" ? "★ 팀장" : p.short || p.role;
 /* 책상 명패: 이름 + 담당. 자리를 비워도 항상 보인다. 사각형을 돌려준다 */
@@ -385,6 +398,8 @@ function draw(c, t) {
   for (const a of Object.values(AREAS)) if (zone(a)) px(c, a.x, a.y, a.w, a.h, `rgba(10,16,48,${zone(a)})`);
   /* 불을 꺼도 근무 중인 자리의 모니터 빛은 남는다 */
   for (const p of Office.people) if (Office.atDesk(p) && p.state.act === "work" && zone(AREAS[p.home]) > .2) { const [x, y] = p.seat; c.fillStyle = "rgba(143,227,255,.16)"; c.fillRect(x - 2, y - 26, 48, 34); screen(c, x + 10, y - 1, t, true); }
+  /* 벽의 KPI 전광판: 방·책상 위쪽의 빈 띠에만 그리고, 조명을 꺼도 보인다 */
+  if (typeof kpiTiles === "function") drawKpi(c);
   const placed = [];
   for (const p of Office.people) { placed.push(plate(c, p, Office.selected === p.id)); const r = sign(c, p); if (r) placed.push(r); }
   /* 회의 중 표시 */

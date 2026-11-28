@@ -105,6 +105,8 @@ const goalBar = (n, v, max, label) => `<div class="goal"><span>${esc(n)}</span><
 
 function render() {
   if (!D) return;
+  /* 채팅에 글을 쓰는 중에는 다시 그리지 않는다(받아쓰기·입력 유지) */
+  if (tab === "chat" && document.activeElement && /^msg(To)?$/.test(document.activeElement.id)) return ceoRefresh();
   const el = $("#panel"), P = Office.people, top = el.scrollTop;
   let h = "";
   const person = Office.selected && Office.byId[Office.selected];
@@ -187,8 +189,9 @@ function render() {
     if (docIdx !== null) { const d = D.docs[docIdx]; h += `<button data-docback>← 목록</button><h3>${esc(d.cat)} · ${esc(d.day)}</h3><div class="card md">${md(bodyText(d))}</div>`; }
     else h += `<input class="search" placeholder="${D.docs.some(d => d.text === undefined) ? "문서 제목에서 검색" : "모든 문서에서 검색"}" value="${esc(query)}"><div class="chips">${cats.map(c => `<button data-cat="${esc(c)}" class="${c === docCat ? "on" : ""}">${esc(c)} ${D.docs.filter(d => d.cat === c).length}</button>`).join("")}</div><div id="list"></div>`;
     if (docIdx === null && noData()) h += UNKNOWN;
+  } else if (tab === "decide") {
+    h += todoSummary() + `<h3>CEO 결정 대기 (${decisionsKnown() ? D.board.decisions.length + "건" : "확인 필요"})</h3>` + (decisionsKnown() ? "" : UNKNOWN) + D.board.decisions.map(x => `<div class="row"><span class="tag">${esc(x.no)}</span><b>${esc(x.due.replace(/\*\*/g, ""))}</b> ${esc(x.dept)}<small>${esc(x.item.replace(/\*\*/g, ""))}</small></div>`).join("");
   } else {
-    h += `<h3>CEO 결정 대기 (${decisionsKnown() ? D.board.decisions.length + "건" : "확인 필요"})</h3>` + (decisionsKnown() ? "" : UNKNOWN) + D.board.decisions.map(x => `<div class="row"><span class="tag">${esc(x.no)}</span><b>${esc(x.due.replace(/\*\*/g, ""))}</b> ${esc(x.dept)}<small>${esc(x.item.replace(/\*\*/g, ""))}</small></div>`).join("");
     const i = D.docs.findIndex(d => d.cat === "일정");
     h += `<h3>정기 자동 업무</h3>` + known(D.routines.map(r => `<div class="row">${esc(r)}</div>`).join(""));
     h += `<h3>일정</h3><div class="card md">${i < 0 ? "<p>확인 필요</p>" : md(bodyText(D.docs[i]))}</div>`;
@@ -330,6 +333,7 @@ cv.onclick = e => {
   const hit = Office.people.find(p => Math.abs(p.seat[0] - x) < 30 && y > p.seat[1] + 7 && y < p.seat[1] + 29)
     || Office.people.filter(p => !p.hidden && !(p.slot && p.slot.key === "stall") && Math.abs(p.x - x) < near && y > p.y - 46 && y < p.y + 8).sort((a, b) => Math.hypot(a.x - x, a.y - 22 - y) - Math.hypot(b.x - x, b.y - 22 - y))[0];
   if (hit) { Office.selected = hit.id; setTab("staff"); if (innerWidth < 860) $("aside").scrollIntoView({behavior: "smooth"}); }
+  else if (y < KPI_AREA.y + KPI_AREA.h && x < KPI_AREA.x + KPI_AREA.w) openKpi();
   else if (x > TV.x && x < TV.x + TV.w && y > TV.y && y < TV.y + TV.h) openBoard("일");
   else {
     /* 회의실을 누르면 회의 기록, 비서실·대표실을 누르면 보고 대기 */

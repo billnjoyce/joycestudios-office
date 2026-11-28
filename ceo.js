@@ -28,16 +28,34 @@ function chatState(c) {
   else if (c.last && D.presence.checked - c.last <= 600) out.push('<span class="tag t">작업 중</span>');
   return out.join("");
 }
-const chatRow = c => `<div class="card chat"><div>${chatState(c)}<b>${esc(c.name)}</b><small>마지막 활동 ${esc(stamp(c.last))} (${esc(ago(c.last))})</small></div><div class="acts"><button data-copy="${esc(c.name)}">이름 복사</button>${openLink}</div></div>`;
+const chatRow = c => `<div class="card chat"><div>${chatState(c)}<b>${esc(c.name)}</b><small>마지막 활동 ${esc(stamp(c.last))} (${esc(ago(c.last))})</small></div><div class="acts"><button data-write="${esc(c.name)}">글 쓰기</button><button data-copy="${esc(c.name)}">이름 복사</button>${openLink}</div></div>`;
 const linkNote = `<p class="note2">「Claude에서 열기」는 채팅 목록(claude.ai/code)을 엽니다. 특정 채팅으로 바로 가지 않으므로 복사한 이름으로 찾아 들어가세요. 이 Mac의 채팅은 Remote Control에 연결된 것만 목록에 보이고 Mac이 켜져 있어야 합니다. 휴대폰에서 Claude 앱으로 바로 열리는지는 확인 필요입니다.</p>`;
 function chatsView() {
   const list = chatList(), sections = [...new Set(list.map(c => c.section))];
-  return usageCard() + `<h3>채팅 (확인 시각 ${esc(stamp(D.presence && D.presence.checked))})</h3>` + linkNote
+  return sendBox() + usageCard() + `<h3>채팅 (확인 시각 ${esc(stamp(D.presence && D.presence.checked))})</h3>` + linkNote
     + (chatsKnown() ? sections.map(s => { const rows = list.filter(c => c.section === s), n = rows.filter(c => c.need).length;
       return `<details class="sec" data-sec="${esc(s)}" ${openSections.has(s) ? "open" : ""}><summary>${esc(s)} <small>${rows.length}개${n ? " · 답 필요 " + n : ""}</small></summary>${rows.map(chatRow).join("")}</details>`; }).join("") : UNKNOWN)
     + `<p style="color:var(--sub)">섹션은 회사 채팅 주소록 기준, 섹션 안은 제목순입니다. 주소록에 없는 채팅(예약 작업 등)은 나오지 않습니다. 「작업 중」은 최근 10분 활동, 「답 필요」는 앱이 마지막 차례를 막힘(할 일 있음)으로 표시한 경우만입니다. 대화 내용은 싣지 않습니다.</p>`;
 }
 const openSections = new Set();
+/* 채팅에 보낼 글: 오피스는 보내지 않는다. 글을 복사하고 claude.ai/code 를 연 뒤, CEO 가 그 채팅에 붙여넣어 보낸다 */
+let sendTo = "", sendText = "", sendNote = "";
+function sendBox() {
+  const names = chatList().map(c => c.name);
+  if (sendTo && !names.includes(sendTo)) sendTo = "";
+  return `<div class="card send"><h3>채팅에 지시 보내기</h3><select id="msgTo" aria-label="보낼 채팅"><option value="">보낼 채팅 고르기</option>${names.map(n => `<option value="${esc(n)}" ${n === sendTo ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`
+    + `<textarea id="msg" aria-label="보낼 글" placeholder="지시를 입력하세요 (키보드 받아쓰기 가능)">${esc(sendText)}</textarea><button class="gold" data-send>Claude로 보내기 (복사 후 열기)</button>`
+    + `<p id="sendNote">${esc(sendNote)}</p><small>오피스가 직접 보내지 않습니다. 열린 claude.ai/code 목록에서 고른 채팅을 누르고 <b>붙여넣어 보내세요</b>.</small></div>`;
+}
+function send() {
+  const note = m => { sendNote = m; const el = $("#sendNote"); if (el) el.textContent = m; };
+  if (!sendTo) return note("먼저 보낼 채팅을 고르세요.");
+  if (!sendText.trim()) return note("보낼 글을 입력하세요.");
+  /* 복사를 먼저 시작하고(이 화면에 초점이 있을 때), 같은 누름 안에서 새 창을 연다 */
+  const copied = navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(sendText) : Promise.reject();
+  copied.then(() => note(`복사했습니다. 「${sendTo}」 채팅에 붙여넣어 보내세요. (아직 전송되지 않았습니다)`), () => note("복사하지 못했습니다. 글을 직접 선택해 복사한 뒤 「Claude에서 열기」를 누르세요."));
+  window.open(CLAUDE_URL, "_blank", "noopener,noreferrer");
+}
 
 /* ---------- 내가 할 일 ---------- */
 const TYPES = {ok: "승인", hold: "보류", fix: "수정 요청"};
@@ -102,7 +120,9 @@ async function copyText(text, button) {
 document.addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   const d = b.dataset;
-  if (d.copy !== undefined) copyText(d.copy, b);
+  if (d.send !== undefined) send();
+  else if (d.write !== undefined) { sendTo = d.write; sendNote = ""; render(); const m = $("#msg"); if (m) { m.scrollIntoView({block: "center"}); m.focus(); } }
+  else if (d.copy !== undefined) copyText(d.copy, b);
   else if (d.copydraft !== undefined) copyText(drafts[d.copydraft] || "", b);
   else if (b.id === "bTodo" || d.todo !== undefined) openTodo();
   else if (d.tclose !== undefined) $("#todo").hidden = true;
@@ -111,8 +131,8 @@ document.addEventListener("click", e => {
   else if (d.bulk) { drafts.bulk = (D.board.todo || []).filter(x => picked.has(todoKey(x))).map(x => "- " + phrase(x, d.bulk)).join("\n"); editing.add("bulk"); drawTodo(); }
   else if (d.clear !== undefined) { picked.clear(); editing.delete("bulk"); drawTodo(); }
 });
-document.addEventListener("input", e => { const k = e.target.dataset && e.target.dataset.draft; if (k !== undefined) drafts[k] = e.target.value; });
-document.addEventListener("change", e => { const k = e.target.dataset && e.target.dataset.pick; if (k === undefined) return; if (e.target.checked) picked.add(k); else picked.delete(k); editing.delete("bulk"); drawTodo(); });
+document.addEventListener("input", e => { if (e.target.id === "msg") sendText = e.target.value; const k = e.target.dataset && e.target.dataset.draft; if (k !== undefined) drafts[k] = e.target.value; });
+document.addEventListener("change", e => { if (e.target.id === "msgTo") { sendTo = e.target.value; return; } const k = e.target.dataset && e.target.dataset.pick; if (k === undefined) return; if (e.target.checked) picked.add(k); else picked.delete(k); editing.delete("bulk"); drawTodo(); });
 /* details 의 펼침 상태는 다시 그려도 유지 */
 document.addEventListener("toggle", e => { const s = e.target.dataset && e.target.dataset.sec; if (s !== undefined) { if (e.target.open) openSections.add(s); else openSections.delete(s); } }, true);
 addEventListener("keydown", e => { if (e.key === "Escape") $("#todo").hidden = true; });

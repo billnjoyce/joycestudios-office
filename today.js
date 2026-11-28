@@ -57,3 +57,36 @@ function todayView(B) {
     + compareBox(t.compare) + rankBox(t.products)
     + mbox("확인 대기 자료", (t.pending || []).map(x => `<div class="row">${esc(x)}</div>`).join("") || UNKNOWN);
 }
+/* ---------- 사무실 KPI 전광판: 오늘 지표 파일의 값만. 달성률만 「어제 확인분 ÷ 일 목표 ₩30,000」으로 계산해 그렇게 적는다 ---------- */
+const DAY_GOAL = 30000;
+function kpiTiles(data) {
+  const B = (data && data.board) || {}, t = B.today || {}, na = "확인 필요";
+  const state = m => !isMetric(m) ? na : [m.basis_date, STATUS[m.status] || m.status].filter(Boolean).join(" · ");
+  const tile = (k, v, s, tone) => ({k, v, s, tone: tone || "flat"});
+  const money = (k, m, note) => tile(k, metricText(m), `${note}${state(m)}`);
+  const y = (t.revenue_yesterday || {}).confirmed_subtotal, kpi = id => ((t.kpis || []).find(x => x.id === id) || {}).value;
+  const core = (t.compare || []).find(c => c.metric === "revenue_core" && c.basis === "day") || {};
+  const diff = (k, id) => { const p = (core.periods || []).find(x => x.id === id), n = p && p.change_pct;
+    return typeof n === "number" ? tile(k, `${n > 0 ? "▲" : n < 0 ? "▼" : "="} ${Math.abs(n)}%`, `광고·토스 · ${((core.current || {}).from) || ""} vs ${p.from || ""}`, n > 0 ? "up" : n < 0 ? "down" : "flat") : tile(k, na, "비교할 값 없음"); };
+  const top = (t.products || []).filter(p => (p.rank || {}).sales_amount).sort((a, b) => a.rank.sales_amount - b.rank.sales_amount);
+  const spend = (t.expense || {}).month_to_date, tools = (t.expense || {}).tool_budget_pct;
+  const blocked = data && !data.empty ? (data.events || []).filter(e => e.kind === "막힘").length : null;
+  return [
+    money("어제 매출 (확인분)", y, "합계 아님 · "),
+    tile("일 ₩30,000 달성률", hasValue(y) ? Math.round(y.v / DAY_GOAL * 100) + "%" : na, "어제 확인분 ÷ 목표" + (hasValue(y) ? " · 전사 합계 아님" : "")),
+    money("오늘 매출 (확인분·진행 중)", (t.revenue || {}).confirmed_subtotal, ""),
+    tile("토스 DAU 어제 / 오늘", `${metricText(kpi("toss_dau"))} / ${metricText(kpi("toss_dau_today"))}`, "앱 합 · " + state(kpi("toss_dau"))),
+    diff("매출 전일 대비", "day_before"), diff("매출 지난주 대비", "last_week"),
+    tile("어제 매출 1위 상품", top[0] ? top[0].name : na, top.slice(1, 3).map((p, i) => `${i + 2}위 ${p.name}`).join(" · ") || na),
+    money("이번 달 지출 (장부 확인분)", spend, ""),
+    tile("도구 예산 사용", metricText(tools), state(tools), hasValue(tools) && tools.v > 100 ? "up" : "flat"),
+    tile("막힘 기록 · 심사 중", `${blocked === null ? na : blocked + "건"}`, `오늘 지표 ${t.asOf ? t.asOf.slice(5, 16).replace("T", " ") : na} · 실시간 아님 · 심사 중 ${na}`),
+  ];
+}
+function openKpi() {
+  const el = $("#board"), t = (D.board.today || {});
+  el.innerHTML = `<div class="bh"><h1>📊 KPI 전광판</h1><span>지표 시각 ${esc(t.asOf || "확인 필요")} · 실시간 아님</span><div class="sp"></div><button data-per="일" class="gold">상세 지표</button><button data-close>사무실로 ✕</button></div>`
+    + (t.date && t.date !== kstNow().day ? '<p class="miss">⚠ 오늘 자료가 아닙니다</p>' : "")
+    + `<div class="tiles kpi">${kpiTiles(D).map(k => `<div class="tile ${k.tone}"><span>${esc(k.k)}</span><b>${esc(k.v)}</b><span>${esc(k.s)}</span></div>`).join("")}</div>`;
+  el.hidden = false; el.scrollTop = 0;
+}
