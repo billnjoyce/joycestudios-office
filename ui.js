@@ -106,7 +106,7 @@ const goalBar = (n, v, max, label) => `<div class="goal"><span>${esc(n)}</span><
 function render() {
   if (!D) return;
   /* 채팅에 글을 쓰는 중에는 다시 그리지 않는다(받아쓰기·입력 유지) */
-  if (tab === "chat" && document.activeElement && /^(msg(To)?|cto)$/.test(document.activeElement.id)) return ceoRefresh();
+  if (tab === "chat" && document.activeElement && /^(msg(To)?|cto|ibTo)$/.test(document.activeElement.id)) return ceoRefresh();
   const el = $("#panel"), P = Office.people, top = el.scrollTop;
   let h = "";
   const person = Office.selected && Office.byId[Office.selected];

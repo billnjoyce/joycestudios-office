@@ -1,7 +1,7 @@
 /* 로그인 판: Google 로그인(탭 단위) → office 문서 구독 → 본문은 열 때 읽기. 오프라인 저장 없음 */
 import {initializeApp} from "./vendor/firebase-app.js";
 import {initializeAuth, GoogleAuthProvider, signInWithPopup, reauthenticateWithPopup, signOut, onAuthStateChanged, browserSessionPersistence, browserPopupRedirectResolver, connectAuthEmulator} from "./vendor/firebase-auth.js";
-import {initializeFirestore, memoryLocalCache, collection, doc, getDoc, addDoc, getDocs, query, orderBy, limit, setDoc, serverTimestamp, onSnapshot, terminate, connectFirestoreEmulator} from "./vendor/firebase-firestore.js";
+import {initializeFirestore, memoryLocalCache, collection, doc, getDoc, getDocFromServer, addDoc, getDocs, query, orderBy, limit, setDoc, serverTimestamp, onSnapshot, terminate, connectFirestoreEmulator} from "./vendor/firebase-firestore.js";
 import {config} from "./firebase-config.js";
 
 const emulator = location.hostname === "127.0.0.1" || location.hostname === "localhost";
@@ -47,8 +47,15 @@ window.OfficeSync = {saveLights: bits => {
 window.OfficeSync.inbox = {
   fresh: async () => Date.now() - Date.parse((await auth.currentUser.getIdTokenResult()).authTime) < 29 * 60000,
   relogin: async () => { await reauthenticateWithPopup(auth.currentUser, new GoogleAuthProvider()); await auth.currentUser.getIdToken(true); },
-  send: text => addDoc(collection(db, "inbox"), {text, to: "cto", uid: auth.currentUser.uid, at: serverTimestamp()}),
-  recent: async () => (await getDocs(query(collection(db, "inbox"), orderBy("at", "desc"), limit(5)))).docs.map(d => ({text: String(d.data().text), at: d.data().at ? d.data().at.toMillis() : 0}))
+  send: (text, to) => addDoc(collection(db, "inbox"), {text, to, uid: auth.currentUser.uid, at: serverTimestamp()}),
+  recent: async () => (await getDocs(query(collection(db, "inbox"), orderBy("at", "desc"), limit(5)))).docs.map(d => ({text: String(d.data().text), to: String(d.data().to), at: d.data().at ? d.data().at.toMillis() : 0}))
+};
+/* 사용량 갱신 버튼: 근무 상태 문서(office/presence)를 서버에서 한 번 다시 읽는다. 쓰기 없음 */
+window.OfficeRefresh = async () => {
+  const s = await getDocFromServer(doc(db, "office", "presence"));
+  if (!s.exists()) throw new Error("none");
+  const presence = await (await unzip(s.data().gz)).json();
+  if (D) { D.presence = presence; render(); }
 };
 function listen() {
   const parts = {};
