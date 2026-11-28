@@ -4,23 +4,28 @@ const isMetric = x => x && typeof x === "object" && !Array.isArray(x) && "v" in 
 const hasValue = m => isMetric(m) && m.v !== null && m.v !== undefined;
 /* 값의 범위를 바꾸는 사유(reason)는 값 옆에 늘 함께 보인다. 결제액만 담긴 값은 짧고 눈에 띄게 */
 const PAY_ONLY = /인앱 결제만/;
-const why = m => !isMetric(m) || !m.reason ? "" : PAY_ONLY.test(m.reason) ? "결제만·광고 미반영" : m.reason;
+const why = m => !isMetric(m) || !m.reason ? "" : PAY_ONLY.test(m.reason) ? "결제만·광고 미반영" : fromApp(m) ? String(m.reason).replace(/^추정\(앱 기록\):\s*/, "") : m.reason;
 const whyTag = m => why(m) ? `<small class="${PAY_ONLY.test(m.reason) ? "warn" : ""}">${esc(why(m))}</small>` : "";
 const STATUS = {measured: "실측", estimated: "추정", expected: "예상", stale: "미갱신", unknown: "확인 필요"};
+/* 앱 자체 기록으로 채운 칸(method app_record)은 「추정(앱 기록)」이라 적고, 원래 칸(official) 값을 함께 보인다 */
+const fromApp = m => isMetric(m) && m.method === "app_record";
+const statusText = m => fromApp(m) ? "추정(앱 기록)" : STATUS[m.status] || m.status || "";
+const officialText = m => { if (!fromApp(m)) return ""; const o = m.official;
+  return "원래 값: " + (hasValue(o) ? [metricText(o), STATUS[o.status] || o.status, o.basis_date && "기준 " + o.basis_date].filter(Boolean).join(" · ") : isMetric(o) && /^해당 없음/.test(o.reason || "") ? "해당 없음" : "확인 필요"); };
 const metricText = m => {
   if (!hasValue(m)) return "확인 필요";
   const n = typeof m.v === "number" ? Math.abs(m.v).toLocaleString() : String(m.v), minus = typeof m.v === "number" && m.v < 0 ? "−" : "";
   if (minus) return minus + (m.unit === "KRW" ? "₩" + n : m.unit === "pct" ? n + "%" : m.unit === "count" || !m.unit ? n : n + " " + m.unit);
   return m.unit === "KRW" ? "₩" + n : m.unit === "pct" ? n + "%" : m.unit === "count" || !m.unit ? n : n + " " + m.unit;
 };
-const metricNote = m => !isMetric(m) ? "" : [m.basis_date && "기준 " + m.basis_date, STATUS[m.status] || m.status, m.reason].filter(Boolean).join(" · ");
+const metricNote = m => !isMetric(m) ? "" : [m.basis_date && "기준 " + m.basis_date, statusText(m), fromApp(m) ? why(m) : m.reason, officialText(m)].filter(Boolean).join(" · ");
 const mrow = (name, m) => `<tr><th>${esc(name)}</th><td><b>${esc(metricText(m))}</b><small>${esc(metricNote(m))}</small></td></tr>`;
 const mtable = rows => rows.length ? `<table class="mt">${rows.join("")}</table>` : UNKNOWN;
 const mbox = (title, html) => `<div class="box"><h3>${esc(title)}</h3>${html}</div>`;
 /* 어제·오늘 매출 상세: 채널별, 채널 안의 앱별, 상품(앱·프로젝트)별. 파일 값 그대로이고 없는 값은 「확인 필요」. 오늘은 진행 중이라 증감은 내지 않는다 */
 let revPlat = "", revSort = "sales_amount";
 const clockOf = s => s ? String(s).slice(5, 16).replace("T", " ") : "";
-const cellOf = m => `<td class="num"><b>${esc(metricText(m))}</b><small>${esc(isMetric(m) ? [STATUS[m.status] || m.status, clockOf(m.as_of)].filter(Boolean).join(" ") : "")}</small>${whyTag(m)}</td>`;
+const cellOf = m => `<td class="num"><b>${esc(metricText(m))}</b><small>${esc(isMetric(m) ? [statusText(m), clockOf(m.as_of)].filter(Boolean).join(" ") : "")}</small>${whyTag(m)}</td>`;
 const won_ = v => typeof v === "number" ? (v < 0 ? "−₩" : "₩") + Math.abs(v).toLocaleString() : "확인 필요";
 const two = (first, rows) => `<table class="rank rev"><tr><th>${first}</th><th class="num">어제</th><th class="num">오늘</th></tr>${rows.join("")}</table>`;
 const more = (rows, n, first) => two(first, rows.slice(0, n)) + (rows.length > n ? `<details><summary>${rows.length - n}개 더 보기</summary>${two(first, rows.slice(n))}</details>` : "");
@@ -75,7 +80,7 @@ function rankBox(products) {
   /* 파일에 순위(rank)가 있으면 그 순서, 없는 지표는 값이 큰 순 */
   const place = p => (p.rank || {})[rankKey] ?? Infinity;
   const found = all.filter(p => hasValue((p.metrics || {})[rankKey])).sort((a, b) => place(a) - place(b) || b.metrics[rankKey].v - a.metrics[rankKey].v || String(a.name).localeCompare(String(b.name)));
-  const line = (p, i) => `<tr><td>${(p.rank || {})[rankKey] ?? i + 1}</td><td><b>${esc(p.name)}</b><small>${esc(p.platform || p.type || "")}</small></td><td class="num"><b>${esc(metricText(p.metrics[rankKey]))}</b><small>${esc([p.metrics[rankKey].basis_date, STATUS[p.metrics[rankKey].status]].filter(Boolean).join(" "))}</small>${whyTag(p.metrics[rankKey])}</td></tr>`;
+  const line = (p, i) => `<tr><td>${(p.rank || {})[rankKey] ?? i + 1}</td><td><b>${esc(p.name)}</b><small>${esc(p.platform || p.type || "")}</small></td><td class="num"><b>${esc(metricText(p.metrics[rankKey]))}</b><small>${esc([p.metrics[rankKey].basis_date, statusText(p.metrics[rankKey])].filter(Boolean).join(" "))}</small>${whyTag(p.metrics[rankKey])}</td></tr>`;
   const table = (rows, from) => `<table class="rank">${rows.map((p, i) => line(p, from + i)).join("")}</table>`;
   return mbox("상품별 순위", `<div class="chips">${keys.map(k => `<button data-rank="${k}" class="${k === rankKey ? "on" : ""}">${RANKS[k]}</button>`).join("")}</div>` + table(found.slice(0, 15), 0)
     + (found.length > 15 ? `<details><summary>${found.length - 15}개 더 보기</summary>${table(found.slice(15), 15)}</details>` : "")
@@ -87,7 +92,8 @@ const NA_RX = /^해당 없음/, md_ = d => d ? String(d).slice(5, 10) : "확인 
 function chanCell(m) {
   if (!isMetric(m)) return `<td class="num"><b>확인 필요</b></td>`;
   if (!hasValue(m)) return `<td class="num"><b>${NA_RX.test(m.reason || "") ? "—" : m.status === "stale" ? "미갱신" : "불가"}</b></td>`;
-  const note = m.status === "stale" ? `<small class="warn">지연 ${esc(md_(m.basis_date))}</small>` : `<small>${esc(STATUS[m.status] || m.status || "")}</small>`;
+  const o = m.official, orig = !fromApp(m) ? "" : `<small>원래 ${hasValue(o) ? esc(metricText(o)) + (o.status === "stale" ? ` <span class="warn">지연 ${esc(md_(o.basis_date))}</span>` : "") : "확인 필요"}</small>`;
+  const note = m.status === "stale" ? `<small class="warn">지연 ${esc(md_(m.basis_date))}</small>` : `<small>${esc(statusText(m))}</small>${orig}`;
   return `<td class="num"><b>${esc(metricText(m))}</b>${note}</td>`;
 }
 function channelKpiBox(t) {
@@ -96,7 +102,8 @@ function channelKpiBox(t) {
   if (!cols.some(c => c.id === chanKpi)) chanKpi = cols[0].id;
   const at = (r, day) => ((r.metrics || {})[chanKpi] || {})[day], none = r => ["yesterday", "today"].every(d => { const m = at(r, d); return isMetric(m) && !hasValue(m) && NA_RX.test(m.reason || ""); });
   const shown = list.filter(r => !none(r)), hidden = list.filter(none);
-  const line = r => { const reasons = [...new Set(["yesterday", "today"].map(d => at(r, d)).filter(m => isMetric(m) && m.reason && !NA_RX.test(m.reason)).map(why))].filter((x, i, all) => !all.some((y, j) => j !== i && y.startsWith(x)));  /* 오늘 사유가 어제 사유를 포함하면 한 번만 */
+  const core = x => x.replace(/ · 오늘은 진행 중(\([^)]*\))?/, "");
+  const line = r => { const reasons = [...new Set(["yesterday", "today"].map(d => at(r, d)).filter(m => isMetric(m) && m.reason && !NA_RX.test(m.reason)).map(why))].filter((x, i, all) => !all.some((y, j) => j !== i && core(y).startsWith(core(x)) && (core(y) !== core(x) || j > i)));  /* 오늘 사유가 어제 사유를 포함하면(「오늘은 진행 중」만 다르면) 한 번만 */
     return `<tr><td><b>${esc(r.name)}</b>${reasons.map(x => `<small>${esc(x)}</small>`).join("")}</td>${chanCell(at(r, "yesterday"))}${chanCell(at(r, "today"))}</tr>`; };
   const days = k.days || {};
   return mbox("채널별 KPI", `<div class="chips">${cols.map(c => `<button data-chan="${esc(c.id)}" class="${c.id === chanKpi ? "on" : ""}">${esc(c.name)}</button>`).join("")}</div><p>어제 ${esc(days.yesterday || "확인 필요")} · 오늘 ${esc(days.today || "확인 필요")}(진행 중)</p>`
@@ -118,7 +125,7 @@ function todayView(B) {
 const DAY_GOAL = 30000;
 function kpiTiles(data) {
   const B = (data && data.board) || {}, t = B.today || {}, na = "확인 필요";
-  const state = m => !isMetric(m) ? na : [m.basis_date, STATUS[m.status] || m.status].filter(Boolean).join(" · ");
+  const state = m => !isMetric(m) ? na : [m.basis_date, statusText(m)].filter(Boolean).join(" · ");
   const tile = (k, v, s, tone, r) => ({k, v, s, tone: tone || "flat", r: r || ""});
   const money = (k, m, note) => tile(k, metricText(m), `${note}${state(m)}`, "flat", why(m));
   const missed = ((t.revenue || {}).channels || []).filter(c => !hasValue(c.amount));
@@ -163,7 +170,7 @@ function monthTiles(B) {
   const converted = (m.expense_items || []).filter(x => x.converted_monthly).map(x => `${x.name} ${metricText(x.amount)}`);
   const conv = converted.length ? ` · 연 1회 비용 월 환산 포함: ${converted.join(", ")}` : "";
   const missing = m.missing_revenue || ((t.revenue_yesterday || {}).channels || []).filter(c => !hasValue(c.amount)).map(c => c.name);
-  const note = x => isMetric(x) ? [x.basis_date && "기준 " + x.basis_date, STATUS[x.status] || x.status, x.as_of && "조회 " + String(x.as_of).slice(5, 16).replace("T", " ")].filter(Boolean).join(" · ") : "확인 필요";
+  const note = x => isMetric(x) ? [x.basis_date && "기준 " + x.basis_date, statusText(x), x.as_of && "조회 " + String(x.as_of).slice(5, 16).replace("T", " ")].filter(Boolean).join(" · ") : "확인 필요";
   const same = hasValue(rev) && hasValue(exp) && rev.unit === exp.unit && rev.basis_date && rev.basis_date === exp.basis_date;
   const net = hasValue(m.net) ? m.net : same ? {v: rev.v - exp.v, unit: rev.unit, basis_date: rev.basis_date, status: rev.status === "measured" && exp.status === "measured" ? "measured" : "estimated", as_of: exp.as_of} : null;
   const warn = missing.length ? ` · ⚠ 미연동·미확인 매출(${missing.join(", ")})이 있어 전사 확정값 아님` : " · 전사 확정값 여부 확인 필요";
