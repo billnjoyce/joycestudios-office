@@ -157,7 +157,11 @@ function monthTiles(B) {
   const m = t.month || {}, core = (t.compare || []).find(c => c.metric === "revenue_core" && c.basis === "month_to_date") || {};
   const rev = m.revenue || (core.current || {}).value, exp = m.expense || (t.expense || {}).month_to_date;
   const items = (t.expense || {}).items || [], count = s => items.filter(x => x.amount && x.amount.status === s).length;
+  /* month 블록의 합계 건수(매출+지출)와 지출만의 건수를 섞지 않는다 */
   const unknown = m.unknown_count ?? count("unknown"), estimated = m.estimated_count ?? count("estimated");
+  const exUnknown = m.expense_unknown_count ?? count("unknown"), exEstimated = m.expense_estimated_count ?? count("estimated");
+  const converted = (m.expense_items || []).filter(x => x.converted_monthly).map(x => `${x.name} ${metricText(x.amount)}`);
+  const conv = converted.length ? ` · 연 1회 비용 월 환산 포함: ${converted.join(", ")}` : "";
   const missing = m.missing_revenue || ((t.revenue_yesterday || {}).channels || []).filter(c => !hasValue(c.amount)).map(c => c.name);
   const note = x => isMetric(x) ? [x.basis_date && "기준 " + x.basis_date, STATUS[x.status] || x.status, x.as_of && "조회 " + String(x.as_of).slice(5, 16).replace("T", " ")].filter(Boolean).join(" · ") : "확인 필요";
   const same = hasValue(rev) && hasValue(exp) && rev.unit === exp.unit && rev.basis_date && rev.basis_date === exp.basis_date;
@@ -168,8 +172,8 @@ function monthTiles(B) {
   const old = (B.tiles || [])[0];
   const first = old && hasValue(rev) ? ` ※ 「${old.k}」 ${old.v}은 타일에 적힌 원천 지표 기준이고, 이 칸의 매출 ${metricText(rev)}은 오늘 지표 파일의 ${rev.basis_date || "확인 필요"} 값이라 기준 시점·범위가 달라 다릅니다.` : "";
   return [
-    tile("이번 달 총 지출 (확인분)", metricText(exp), `${note(exp)} · 장부 항목 중 추정 ${estimated}건 · 값 없는 항목 ${unknown}건(예정·미결제 포함, 합계에서 빠짐)${exp && exp.reason ? " · 자료 설명(건수는 원문 그대로): " + exp.reason : ""}`, "cost"),
+    tile("이번 달 총 지출 (확인분)", metricText(exp), `${note(exp)} · 지출 항목 중 추정 ${exEstimated}건 · 값 없는 항목 ${exUnknown}건(합계에서 빠짐)${conv}${exp && exp.reason ? " · 자료 설명(원문): " + exp.reason : ""}`, "cost"),
     tile("이번 달 순매출 (매출 − 지출)", net ? metricText(net) : "확인 필요",
-      (net ? `${note(net)} · 매출 ${metricText(rev)} − 지출 ${metricText(exp)}${why(rev) ? " · 매출: " + why(rev) : ""}` : `${blocked_}: 매출 ${metricText(rev)}(${(rev && rev.basis_date) || "확인 필요"}, 광고·토스) / 지출 ${metricText(exp)}(${(exp && exp.basis_date) || "확인 필요"})`) + ` · 추정 ${estimated}건 · 값 없는 항목 ${unknown}건` + warn + first, "flat"),
+      (net ? `${note(net)} · 매출 ${metricText(rev)} − 지출 ${metricText(exp)}${why(net) ? " · " + why(net) : ""}${why(rev) ? " · 매출: " + why(rev) : ""}${conv}` : `${blocked_}: 매출 ${metricText(rev)}(${(rev && rev.basis_date) || "확인 필요"}, 광고·토스) / 지출 ${metricText(exp)}(${(exp && exp.basis_date) || "확인 필요"})`) + ` · 매출·지출 합쳐 추정 ${estimated}건 · 값 없는 항목 ${unknown}건` + warn + first, "flat"),
   ];
 }
