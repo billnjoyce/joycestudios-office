@@ -127,7 +127,7 @@ function kpiTiles(data) {
   const diff = (k, id) => { const p = (core.periods || []).find(x => x.id === id), n = p && p.change_pct;
     return typeof n === "number" ? tile(k, `${n > 0 ? "▲" : n < 0 ? "▼" : "="} ${Math.abs(n)}%`, `광고·토스 · ${((core.current || {}).from) || ""} vs ${p.from || ""}`, n > 0 ? "up" : n < 0 ? "down" : "flat") : tile(k, na, "비교할 값 없음"); };
   const top = (t.products || []).filter(p => (p.rank || {}).sales_amount).sort((a, b) => a.rank.sales_amount - b.rank.sales_amount);
-  const spend = (t.expense || {}).month_to_date, tools = (t.expense || {}).tool_budget_pct;
+  const spend = (t.month || {}).expense || (t.expense || {}).month_to_date, tools = (t.expense || {}).tool_budget_pct;
   const blocked = data && !data.empty ? (data.events || []).filter(e => e.kind === "막힘").length : null;
   return [
     money("어제 매출 (확인분)", y, "합계 아님 · "),
@@ -137,7 +137,7 @@ function kpiTiles(data) {
     tile("토스 DAU 어제 / 오늘", `${metricText(kpi("toss_dau"))} / ${metricText(kpi("toss_dau_today"))}`, "앱 합 · " + state(kpi("toss_dau")), "flat", [why(kpi("toss_dau")), why(kpi("toss_dau_today"))].filter(Boolean).join(" · ")),
     diff("매출 전일 대비", "day_before"), diff("매출 지난주 대비", "last_week"),
     tile("어제 매출 1위 상품", top[0] ? top[0].name : na, top.slice(1, 3).map((p, i) => `${i + 2}위 ${p.name}`).join(" · ") || na),
-    money("이번 달 지출 (장부 확인분)", spend, ""),
+    money("이번 달 지출 (확인분)", spend, ""),
     tile("도구 예산 사용", metricText(tools), state(tools), hasValue(tools) && tools.v > 100 ? "up" : "flat", why(tools)),
     tile("막힘 기록 · 심사 중", `${blocked === null ? na : blocked + "건"}`, `오늘 지표 ${t.asOf ? t.asOf.slice(5, 16).replace("T", " ") : na} · 실시간 아님 · 심사 중 ${na}`),
   ];
