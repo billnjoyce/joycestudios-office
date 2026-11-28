@@ -9,7 +9,8 @@ const whyTag = m => why(m) ? `<small class="${PAY_ONLY.test(m.reason) ? "warn" :
 const STATUS = {measured: "실측", estimated: "추정", expected: "예상", stale: "미갱신", unknown: "확인 필요"};
 const metricText = m => {
   if (!hasValue(m)) return "확인 필요";
-  const n = typeof m.v === "number" ? m.v.toLocaleString() : String(m.v);
+  const n = typeof m.v === "number" ? Math.abs(m.v).toLocaleString() : String(m.v), minus = typeof m.v === "number" && m.v < 0 ? "−" : "";
+  if (minus) return minus + (m.unit === "KRW" ? "₩" + n : m.unit === "pct" ? n + "%" : m.unit === "count" || !m.unit ? n : n + " " + m.unit);
   return m.unit === "KRW" ? "₩" + n : m.unit === "pct" ? n + "%" : m.unit === "count" || !m.unit ? n : n + " " + m.unit;
 };
 const metricNote = m => !isMetric(m) ? "" : [m.basis_date && "기준 " + m.basis_date, STATUS[m.status] || m.status, m.reason].filter(Boolean).join(" · ");
@@ -20,7 +21,7 @@ const mbox = (title, html) => `<div class="box"><h3>${esc(title)}</h3>${html}</d
 let revPlat = "", revSort = "sales_amount";
 const clockOf = s => s ? String(s).slice(5, 16).replace("T", " ") : "";
 const cellOf = m => `<td class="num"><b>${esc(metricText(m))}</b><small>${esc(isMetric(m) ? [STATUS[m.status] || m.status, clockOf(m.as_of)].filter(Boolean).join(" ") : "")}</small>${whyTag(m)}</td>`;
-const won_ = v => typeof v === "number" ? "₩" + v.toLocaleString() : "확인 필요";
+const won_ = v => typeof v === "number" ? (v < 0 ? "−₩" : "₩") + Math.abs(v).toLocaleString() : "확인 필요";
 const two = (first, rows) => `<table class="rank rev"><tr><th>${first}</th><th class="num">어제</th><th class="num">오늘</th></tr>${rows.join("")}</table>`;
 const more = (rows, n, first) => two(first, rows.slice(0, n)) + (rows.length > n ? `<details><summary>${rows.length - n}개 더 보기</summary>${two(first, rows.slice(n))}</details>` : "");
 function channelBox(t) {
@@ -80,12 +81,33 @@ function rankBox(products) {
     + (found.length > 15 ? `<details><summary>${found.length - 15}개 더 보기</summary>${table(found.slice(15), 15)}</details>` : "")
     + `<p class="miss">전체 ${all.length}개 중 값이 있는 ${found.length}개만 순위. 나머지 ${all.length - found.length}개는 확인 필요</p>`);
 }
+/* 채널별 KPI(channel_kpis): 지표를 고르면 채널 × 어제·오늘. 「해당 없음」은 —, 값이 없으면 미갱신·불가와 사유, 지연값은 기준 날짜를 붙인다 */
+let chanKpi = "dau";
+const NA_RX = /^해당 없음/, md_ = d => d ? String(d).slice(5, 10) : "확인 필요";
+function chanCell(m) {
+  if (!isMetric(m)) return `<td class="num"><b>확인 필요</b></td>`;
+  if (!hasValue(m)) return `<td class="num"><b>${NA_RX.test(m.reason || "") ? "—" : m.status === "stale" ? "미갱신" : "불가"}</b></td>`;
+  const note = m.status === "stale" ? `<small class="warn">지연 ${esc(md_(m.basis_date))}</small>` : `<small>${esc(STATUS[m.status] || m.status || "")}</small>`;
+  return `<td class="num"><b>${esc(metricText(m))}</b>${note}</td>`;
+}
+function channelKpiBox(t) {
+  const k = t.channel_kpis, cols = (k && k.columns) || [], list = (k && k.rows) || [];
+  if (!cols.length || !list.length) return mbox("채널별 KPI", `<p class="miss">확인 필요: 지표 파일에 채널별 표가 없습니다.</p>`);
+  if (!cols.some(c => c.id === chanKpi)) chanKpi = cols[0].id;
+  const at = (r, day) => ((r.metrics || {})[chanKpi] || {})[day], none = r => ["yesterday", "today"].every(d => { const m = at(r, d); return isMetric(m) && !hasValue(m) && NA_RX.test(m.reason || ""); });
+  const shown = list.filter(r => !none(r)), hidden = list.filter(none);
+  const line = r => { const reasons = [...new Set(["yesterday", "today"].map(d => at(r, d)).filter(m => isMetric(m) && m.reason && !NA_RX.test(m.reason)).map(why))].filter((x, i, all) => !all.some((y, j) => j !== i && y.startsWith(x)));  /* 오늘 사유가 어제 사유를 포함하면 한 번만 */
+    return `<tr><td><b>${esc(r.name)}</b>${reasons.map(x => `<small>${esc(x)}</small>`).join("")}</td>${chanCell(at(r, "yesterday"))}${chanCell(at(r, "today"))}</tr>`; };
+  const days = k.days || {};
+  return mbox("채널별 KPI", `<div class="chips">${cols.map(c => `<button data-chan="${esc(c.id)}" class="${c.id === chanKpi ? "on" : ""}">${esc(c.name)}</button>`).join("")}</div><p>어제 ${esc(days.yesterday || "확인 필요")} · 오늘 ${esc(days.today || "확인 필요")}(진행 중)</p>`
+    + (shown.length ? two("채널", shown.map(line)) : UNKNOWN) + (hidden.length ? `<p style="color:var(--sub)">해당 없음(—): ${hidden.map(r => esc(r.name)).join(", ")}</p>` : ""));
+}
 function todayView(B) {
   const t = B.today;
   if (!t) return mbox("오늘 매출·지출·KPI·상품별", `<p class="miss">확인 필요: 오늘 지표 파일(today/v1)이 아직 없거나 읽지 못했습니다.</p>`);
   const e = t.expense || {};
   return `<div class="box"><h3>오늘 지표</h3><p>자료 날짜 ${esc(t.date || "확인 필요")} · 만든 시각 ${esc(t.asOf || "확인 필요")}</p>${t.date && t.date !== kstNow().day ? '<p class="miss">⚠ 오늘 자료가 아닙니다</p>' : ""}<small>${esc(t.note || "")}</small></div>`
-    + channelBox(t) + productRevenueBox(t)
+    + channelKpiBox(t) + channelBox(t) + productRevenueBox(t)
     + mbox("핵심 KPI", mtable((t.kpis || []).map(k => mrow(k.name, k.value))))
     + mbox("지출", mtable([["오늘", e.today], ["어제", e.yesterday], ["이번 달 누계", e.month_to_date], ["도구 예산 사용", e.tool_budget_pct]].map(([n, m]) => mrow(n, m)))
       + `<details><summary>항목 ${(e.items || []).length}개</summary>${mtable((e.items || []).map(x => mrow(x.name, x.amount)))}</details><small>${esc(e.compare_note || "")}</small>`)
@@ -142,9 +164,12 @@ function monthTiles(B) {
   const net = hasValue(m.net) ? m.net : same ? {v: rev.v - exp.v, unit: rev.unit, basis_date: rev.basis_date, status: rev.status === "measured" && exp.status === "measured" ? "measured" : "estimated", as_of: exp.as_of} : null;
   const warn = missing.length ? ` · ⚠ 미연동·미확인 매출(${missing.join(", ")})이 있어 전사 확정값 아님` : " · 전사 확정값 여부 확인 필요";
   const blocked_ = net ? "" : !hasValue(rev) || !hasValue(exp) ? "매출 또는 지출 값 없음" : "기준 기간이 달라 빼지 않음";
+  /* 옆의 매출 타일과 값이 다른 이유 */
+  const old = (B.tiles || [])[0];
+  const first = old && hasValue(rev) ? ` ※ 「${old.k}」 ${old.v}은 타일에 적힌 원천 지표 기준이고, 이 칸의 매출 ${metricText(rev)}은 오늘 지표 파일의 ${rev.basis_date || "확인 필요"} 값이라 기준 시점·범위가 달라 다릅니다.` : "";
   return [
-    tile("이번 달 총 지출 (확인분)", metricText(exp), `${note(exp)} · 추정 ${estimated}건 · 확인 필요 ${unknown}건(합계에서 빠짐)${exp && exp.reason ? " · " + exp.reason : ""}`, "cost"),
+    tile("이번 달 총 지출 (확인분)", metricText(exp), `${note(exp)} · 장부 항목 중 추정 ${estimated}건 · 값 없는 항목 ${unknown}건(예정·미결제 포함, 합계에서 빠짐)${exp && exp.reason ? " · 자료 설명(건수는 원문 그대로): " + exp.reason : ""}`, "cost"),
     tile("이번 달 순매출 (매출 − 지출)", net ? metricText(net) : "확인 필요",
-      (net ? `${note(net)} · 매출 ${metricText(rev)} − 지출 ${metricText(exp)}${why(rev) ? " · 매출: " + why(rev) : ""}` : `${blocked_}: 매출 ${metricText(rev)}(${(rev && rev.basis_date) || "확인 필요"}, 광고·토스) / 지출 ${metricText(exp)}(${(exp && exp.basis_date) || "확인 필요"})`) + ` · 추정 ${estimated}건 · 확인 필요 ${unknown}건` + warn, "flat"),
+      (net ? `${note(net)} · 매출 ${metricText(rev)} − 지출 ${metricText(exp)}${why(rev) ? " · 매출: " + why(rev) : ""}` : `${blocked_}: 매출 ${metricText(rev)}(${(rev && rev.basis_date) || "확인 필요"}, 광고·토스) / 지출 ${metricText(exp)}(${(exp && exp.basis_date) || "확인 필요"})`) + ` · 추정 ${estimated}건 · 값 없는 항목 ${unknown}건` + warn + first, "flat"),
   ];
 }

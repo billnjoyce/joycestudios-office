@@ -255,7 +255,7 @@ function openBoard(period) {
     <div class="box"><h3>CEO 결정 대기 상위 12건</h3>${!decisionsKnown() ? none : B.decisions.length ? `<table><tr><th>번호</th><th>기한</th><th>부서</th><th>항목</th></tr>${t(B.decisions.slice(0, 12).map(x => [x.no, x.due, x.dept, x.item]))}</table>` : "<p>대기 0건</p>"}</div></div>`;
   el.hidden = false;
 }
-$("#board").onclick = e => { const k = (e.target.closest("button") || e.target).dataset; if (k.cmp || k.rank || k.plat || k.rsort) { cmpBasis = k.cmp || cmpBasis; rankKey = k.rank || rankKey; revSort = k.rsort || revSort; if (k.plat) revPlat = k.plat === "*" ? "" : k.plat; const y = $("#board").scrollTop; openBoard("일"); $("#board").scrollTop = y; } if (e.target.dataset.per) openBoard(e.target.dataset.per); if ("close" in e.target.dataset) $("#board").hidden = true; };
+$("#board").onclick = e => { const k = (e.target.closest("button") || e.target).dataset; if (k.cmp || k.rank || k.plat || k.rsort || k.chan) { chanKpi = k.chan || chanKpi; cmpBasis = k.cmp || cmpBasis; rankKey = k.rank || rankKey; revSort = k.rsort || revSort; if (k.plat) revPlat = k.plat === "*" ? "" : k.plat; const y = $("#board").scrollTop; openBoard("일"); $("#board").scrollTop = y; } if (e.target.dataset.per) openBoard(e.target.dataset.per); if ("close" in e.target.dataset) $("#board").hidden = true; };
 /* 조명(55): 전체와 구역별(구역은 지도에서 자동). 선택은 이 브라우저에만 저장, 처음은 자동(서울 낮밤) */
 const LIGHT = {auto: "💡 자동", on: "💡 켜짐", off: "🌙 꺼짐"};
 let lamp = {all: "auto", zones: {}};
