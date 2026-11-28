@@ -47,13 +47,16 @@ function sendBox() {
     + `<textarea id="msg" aria-label="보낼 글" placeholder="지시를 입력하세요 (키보드 받아쓰기 가능)">${esc(sendText)}</textarea><button class="gold" data-send>Claude로 보내기 (복사 후 열기)</button>`
     + `<p id="sendNote">${esc(sendNote)}</p><small>오피스가 직접 보내지 않습니다. 열린 claude.ai/code 목록에서 고른 채팅을 누르고 <b>붙여넣어 보내세요</b>.</small></div>`;
 }
+/* 글이나 채팅을 바꾸면 이전 「복사했습니다」 안내는 더 맞지 않으므로 지운다 */
+function clearSendNote() { sendNote = ""; const el = $("#sendNote"); if (el) el.textContent = ""; }
 function send() {
   const note = m => { sendNote = m; const el = $("#sendNote"); if (el) el.textContent = m; };
   if (!sendTo) return note("먼저 보낼 채팅을 고르세요.");
   if (!sendText.trim()) return note("보낼 글을 입력하세요.");
   /* 복사를 먼저 시작하고(이 화면에 초점이 있을 때), 같은 누름 안에서 새 창을 연다 */
   const copied = navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(sendText) : Promise.reject();
-  copied.then(() => note(`복사했습니다. 「${sendTo}」 채팅에 붙여넣어 보내세요. (아직 전송되지 않았습니다)`), () => note("복사하지 못했습니다. 글을 직접 선택해 복사한 뒤 「Claude에서 열기」를 누르세요."));
+  const text = sendText, to = sendTo;
+  copied.then(() => text === sendText && to === sendTo && note(`복사했습니다. 「${sendTo}」 채팅에 붙여넣어 보내세요. (아직 전송되지 않았습니다)`), () => note("복사하지 못했습니다. 글을 직접 선택해 복사한 뒤 「Claude에서 열기」를 누르세요."));
   window.open(CLAUDE_URL, "_blank", "noopener,noreferrer");
 }
 
@@ -131,8 +134,8 @@ document.addEventListener("click", e => {
   else if (d.bulk) { drafts.bulk = (D.board.todo || []).filter(x => picked.has(todoKey(x))).map(x => "- " + phrase(x, d.bulk)).join("\n"); editing.add("bulk"); drawTodo(); }
   else if (d.clear !== undefined) { picked.clear(); editing.delete("bulk"); drawTodo(); }
 });
-document.addEventListener("input", e => { if (e.target.id === "msg") sendText = e.target.value; const k = e.target.dataset && e.target.dataset.draft; if (k !== undefined) drafts[k] = e.target.value; });
-document.addEventListener("change", e => { if (e.target.id === "msgTo") { sendTo = e.target.value; return; } const k = e.target.dataset && e.target.dataset.pick; if (k === undefined) return; if (e.target.checked) picked.add(k); else picked.delete(k); editing.delete("bulk"); drawTodo(); });
+document.addEventListener("input", e => { if (e.target.id === "msg") { sendText = e.target.value; clearSendNote(); } const k = e.target.dataset && e.target.dataset.draft; if (k !== undefined) drafts[k] = e.target.value; });
+document.addEventListener("change", e => { if (e.target.id === "msgTo") { sendTo = e.target.value; clearSendNote(); return; } const k = e.target.dataset && e.target.dataset.pick; if (k === undefined) return; if (e.target.checked) picked.add(k); else picked.delete(k); editing.delete("bulk"); drawTodo(); });
 /* details 의 펼침 상태는 다시 그려도 유지 */
 document.addEventListener("toggle", e => { const s = e.target.dataset && e.target.dataset.sec; if (s !== undefined) { if (e.target.open) openSections.add(s); else openSections.delete(s); } }, true);
 addEventListener("keydown", e => { if (e.key === "Escape") $("#todo").hidden = true; });
