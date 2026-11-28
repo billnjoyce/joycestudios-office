@@ -63,7 +63,7 @@ const openSections = new Set();
 /* CEO 전담 비서실장 채팅: 목록 맨 위 고정, 「복사해서 직접 보내기」의 기본 선택 */
 const pinned = () => chatList().find(c => c.pid === "sec");
 /* ---------- CTO 데스크로 바로 보내기(시험): 로그인한 사이트에서만. 확인을 한 번 더 받고 보낸다 ---------- */
-const ib = {text: "", to: null, confirm: null, busy: false, stale: false, status: "", recent: null, asked: false};
+const ib = {text: "", to: null, lost: false, busy: false, stale: false, status: "", recent: null, asked: false};
 /* 받는 곳: "cto"(CTO 데스크) 또는 주소록의 호출 이름. 비서실장이 기본. 형식이 맞지 않는 채팅은 바로 보낼 수 없다 */
 const callOf = c => !c || !/^[a-z0-9-]{1,40}$/.test(c.call || "") ? "" : c.call === "cto-desk" ? "cto" : c.call;
 function targets() {
@@ -80,16 +80,16 @@ function inboxBox() {
   if (!inbox()) return `<div class="card send">${title}<p class="miss">로그인한 사이트에서만 쓸 수 있습니다. 이 화면에서는 보낼 수 없습니다.</p></div>`;
   if (!ib.asked) { ib.asked = true; setTimeout(loadInbox); }
   const list = targets(), fallback = callOf(pinned()) || "cto";
-  if (ib.to !== null && !list.has(ib.to)) { ib.to = null; ib.confirm = null; }
-  if (ib.confirm && !list.has(ib.confirm.to)) ib.confirm = null;
-  const to = ib.confirm ? ib.confirm.to : ib.to || fallback, via = to === "cto" ? "CTO 데스크가 직접 받습니다" : "CTO 데스크를 거쳐 전달됩니다";
-  const pick = `<select id="ibTo" aria-label="받는 곳" ${ib.confirm || ib.busy ? "disabled" : ""}>${[...list].map(([k, n]) => `<option value="${esc(k)}" ${k === to ? "selected" : ""}>${esc(n)}</option>`).join("")}</select><p><b>${via} · 승인 효력 없음</b></p>`;
-  const buttons = ib.stale ? '<p class="miss">로그인한 지 30분이 지났습니다. 다시 로그인해야 보낼 수 있습니다.</p><button class="gold" data-ib="relogin">다시 로그인</button>'
-    : ib.confirm ? `<p class="miss">위 글을 「${esc(targetName(ib.confirm.to))}」 앞으로 보냅니다(${via}). 보낸 글은 고치거나 지울 수 없습니다.</p><div class="acts"><button class="gold" data-ib="yes">확인, 보냅니다</button><button data-ib="no">취소</button></div>`
-    : `<button class="gold" data-ib="ask" ${ib.busy ? "disabled" : ""}>${ib.busy ? "보내는 중…" : "바로 보내기(시험)"}</button>`;
+  /* 확인 단계가 없으므로 받는 곳을 몰래 바꾸지 않는다: 고른 채팅이 사라지면 다시 고를 때까지 보내지 않는다 */
+  if (ib.to !== null && !list.has(ib.to)) { ib.to = null; ib.lost = true; ib.status = "고른 받는 곳이 목록에서 사라졌습니다. 받는 곳을 다시 고르세요."; }
+  const to = ib.to || fallback, via = to === "cto" ? "CTO 데스크가 직접 받습니다" : "CTO 데스크를 거쳐 전달됩니다";
+  const pick = `<select id="ibTo" aria-label="받는 곳" ${ib.busy ? "disabled" : ""}>${ib.lost ? '<option value="" selected>받는 곳을 다시 고르세요</option>' : ""}${[...list].map(([k, n]) => `<option value="${esc(k)}" ${!ib.lost && k === to ? "selected" : ""}>${esc(n)}</option>`).join("")}</select><p><b>${via} · 승인 효력 없음</b></p>`;
+  const buttons = ib.stale ? '<p class="miss">로그인한 지 24시간이 지났습니다. 다시 로그인해야 보낼 수 있습니다.</p><button class="gold" data-ib="relogin">다시 로그인</button>'
+    : `<button class="gold" data-ib="send" ${ib.busy || ib.lost ? "disabled" : ""}>${ib.busy ? "보내는 중…" : "바로 보내기(시험)"}</button><p class="to">받는 곳: <b>${ib.lost ? "다시 고르세요" : esc(targetName(to))}</b> · 누르면 바로 보냅니다(고치거나 지울 수 없음)</p>`;
   const recent = ib.recent === null ? '<p class="miss">최근 보낸 글: 확인 필요</p>' : ib.recent.length ? ib.recent.map(m => `<div class="row">${esc(m.text)}<small>${esc(m.at ? fullStamp(m.at) : "시각 확인 필요")} · 받는 곳 ${esc(targetName(m.to || "확인 필요"))}</small></div>`).join("") : "<p>보낸 글 없음</p>";
   return `<div class="card send direct" id="directBox">${title}<p><b>이 칸만 오피스가 전송합니다</b></p>${pick}<p class="miss">비밀번호·키·계정 값은 입력하지 마세요. 여기서 보낸 글은 승인으로 처리되지 않습니다(게시·결제·계정·배포·삭제 등은 CEO 채팅에서 다시 확인). 하루 30건까지 전달됩니다.</p>`
-    + `<textarea id="cto" maxlength="500" aria-label="바로 보낼 글" placeholder="500자까지" ${ib.confirm || ib.busy ? "readonly" : ""}>${esc(ib.text)}</textarea><small id="ctoN">${ib.text.length}/500</small>${buttons}<p role="status">${esc(ib.status)}</p>`
+    + `<small>로그인은 이 브라우저에 24시간 유지됩니다. 기기를 잃으면 다른 기기에서 구글 계정 「내 기기」로 해제하세요. 화면 잠금과 2단계 인증을 켜 두고, 공용 기기에서는 쓴 뒤 로그아웃하세요.</small>`
+    + `<textarea id="cto" maxlength="500" aria-label="바로 보낼 글" placeholder="500자까지" ${ib.busy ? "readonly" : ""}>${esc(ib.text)}</textarea><small id="ctoN">${ib.text.length}/500</small>${buttons}<p role="status">${esc(ib.status)}</p>`
     + `<h3>최근 보낸 글 5개</h3>${recent}<button data-ib="reload">다시 불러오기</button></div>`;
 }
 const redrawChat = () => { if (document.activeElement) document.activeElement.blur(); render(); };
@@ -101,22 +101,24 @@ async function loadInbox() {
 async function inboxAction(what) {
   if (!inbox() || ib.busy) return;
   if (what === "reload") return loadInbox();
-  if (what === "no") { ib.confirm = null; ib.status = "보내지 않았습니다."; return redrawChat(); }
   if (what === "relogin") {
-    try { await inbox().relogin(); ib.stale = false; ib.status = "다시 로그인했습니다. 글을 확인한 뒤 보내세요."; redrawChat(); return loadInbox(); }
+    try { await inbox().relogin(); ib.stale = false; ib.status = "다시 로그인했습니다. 받는 곳과 글을 확인한 뒤 보내세요."; redrawChat(); return loadInbox(); }
     catch (e) { ib.status = "로그인하지 못했습니다. 팝업 차단을 확인해 주세요."; return redrawChat(); }
   }
-  if (!ib.text.trim()) { ib.status = "보낼 글을 입력하세요."; return redrawChat(); }
-  ib.stale = !(await inbox().fresh().catch(() => false));
-  if (ib.stale) { ib.confirm = null; ib.status = ""; return redrawChat(); }
-  /* 확인 화면에 보인 받는 곳·글을 그대로 보낸다 */
-  if (what === "ask") { const to = ib.to || callOf(pinned()) || "cto"; ib.confirm = {to, text: ib.text.trim().slice(0, 500)}; ib.status = ""; return redrawChat(); }
-  if (what !== "yes" || !ib.confirm) return;
-  const sending = ib.confirm; ib.confirm = null; ib.to = sending.to; ib.busy = true; ib.status = ""; redrawChat();
-  /* 응답이 없으면 성공으로도 실패로도 말하지 않는다 */
-  const slow = setTimeout(() => { ib.status = "응답이 없어 보냈는지 확인 필요합니다. 다시 보내기 전에 CTO 채팅과 최근 글을 확인하세요."; redrawChat(); }, 15000);
-  try { await inbox().send(sending.text, sending.to); ib.text = ""; ib.status = `보냈습니다(도착 확인은 채팅에서) · 받는 곳 ${targetName(sending.to)}`; }
-  catch (e) { ib.status = "보내지 못했습니다" + (e && e.code === "permission-denied" ? " (권한 거부). 다시 로그인한 뒤 시도하세요." : ". 글은 그대로 두었습니다."); }
+  if (what !== "send" || ib.lost) return;
+  /* 화면에 보이는 받는 곳과 글을 누른 순간 그대로 붙잡는다. 중복 탭은 busy 로 막는다 */
+  const to = ($("#ibTo") || {}).value, text = ib.text.trim();
+  if (!text) { ib.status = "보낼 글을 입력하세요."; return redrawChat(); }
+  if (text.length > 500) { ib.status = "500자를 넘었습니다. 줄인 뒤 보내세요."; return redrawChat(); }
+  if (!to || !targets().has(to)) { ib.status = "받는 곳을 다시 고르세요."; return redrawChat(); }
+  const name = targetName(to);
+  ib.to = to; ib.busy = true; ib.status = ""; redrawChat();
+  const fresh = await inbox().fresh().catch(() => false);
+  if (!fresh) { ib.busy = false; ib.stale = true; ib.status = "보내지 않았습니다. 글은 그대로 두었습니다."; return redrawChat(); }
+  /* 응답이 없으면 성공으로도 실패로도 말하지 않고, 다시 누르지 못하게 둔다 */
+  const slow = setTimeout(() => { ib.status = "확인 필요: 응답이 없습니다. 다시 보내기 전에 최근 글과 채팅을 확인하세요(새로 고침하면 다시 보낼 수 있습니다)."; redrawChat(); }, 15000);
+  try { await inbox().send(text, to); ib.text = ""; ib.status = `✅ 보냄 · 받는 곳 ${name} (도착 확인은 채팅에서)`; }
+  catch (e) { ib.status = "❌ 실패 · 글은 그대로 두었습니다" + (e && e.code === "permission-denied" ? " (권한 거부: 다시 로그인한 뒤 시도하세요)" : ""); }
   clearTimeout(slow); ib.busy = false; redrawChat(); loadInbox();
 }
 /* 채팅에 보낼 글: 오피스는 보내지 않는다. 글을 복사하고 claude.ai/code 를 연 뒤, CEO 가 그 채팅에 붙여넣어 보낸다 */
@@ -207,7 +209,7 @@ document.addEventListener("click", e => {
   const d = b.dataset;
   if (d.urefresh !== undefined) refreshUsage();
   else if (d.ib) inboxAction(d.ib);
-  else if (d.direct !== undefined) { if (!ib.busy) { ib.to = d.direct; ib.confirm = null; ib.status = ""; if (document.activeElement) document.activeElement.blur(); render(); const t = $("#cto"); if (t) { $("#directBox").scrollIntoView({block: "start"}); t.focus({preventScroll: true}); } } }
+  else if (d.direct !== undefined) { if (!ib.busy) { ib.to = d.direct; ib.lost = false; ib.status = ""; if (document.activeElement) document.activeElement.blur(); render(); const t = $("#cto"); if (t) { $("#directBox").scrollIntoView({block: "start"}); t.focus({preventScroll: true}); } } }
   else if (d.send !== undefined) send();
   else if (d.write !== undefined) { sendTo = d.write; sendNote = ""; render(); const m = $("#msg"); if (m) { m.scrollIntoView({block: "center"}); m.focus(); } }
   else if (d.copy !== undefined) copyText(d.copy, b);
@@ -220,7 +222,7 @@ document.addEventListener("click", e => {
   else if (d.clear !== undefined) { picked.clear(); editing.delete("bulk"); drawTodo(); }
 });
 document.addEventListener("input", e => { if (e.target.id === "cto") { ib.text = e.target.value; ib.status = ""; const n = $("#ctoN"); if (n) n.textContent = ib.text.length + "/500"; } if (e.target.id === "msg") { sendText = e.target.value; clearSendNote(); } const k = e.target.dataset && e.target.dataset.draft; if (k !== undefined) drafts[k] = e.target.value; });
-document.addEventListener("change", e => { if (e.target.id === "ibTo") { ib.to = e.target.value; ib.confirm = null; ib.status = ""; e.target.blur(); render(); return; } if (e.target.id === "msgTo") { sendTo = e.target.value; clearSendNote(); e.target.blur(); render(); return; } const k = e.target.dataset && e.target.dataset.pick; if (k === undefined) return; if (e.target.checked) picked.add(k); else picked.delete(k); editing.delete("bulk"); drawTodo(); });
+document.addEventListener("change", e => { if (e.target.id === "ibTo") { if (!e.target.value) return; ib.to = e.target.value; ib.lost = false; ib.status = ""; e.target.blur(); render(); return; } if (e.target.id === "msgTo") { sendTo = e.target.value; clearSendNote(); e.target.blur(); render(); return; } const k = e.target.dataset && e.target.dataset.pick; if (k === undefined) return; if (e.target.checked) picked.add(k); else picked.delete(k); editing.delete("bulk"); drawTodo(); });
 /* details 의 펼침 상태는 다시 그려도 유지 */
 document.addEventListener("toggle", e => { const s = e.target.dataset && e.target.dataset.sec; if (s !== undefined) { if (e.target.open) openSections.add(s); else openSections.delete(s); } }, true);
 addEventListener("keydown", e => { if (e.key === "Escape") $("#todo").hidden = true; });

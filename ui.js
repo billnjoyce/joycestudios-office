@@ -12,9 +12,10 @@ const hm = m => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(Math.fl
 const SEOUL = new Intl.DateTimeFormat("en-CA", {timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"});
 const kstNow = () => { const v = Object.fromEntries(SEOUL.formatToParts(new Date()).map(x => [x.type, x.value])); return {m: +v.hour * 60 + +v.minute + +v.second / 60, day: `${v.year}-${v.month}-${v.day}`}; };
 /* 날짜에는 시각까지: 자료의 at(적힌 시각 또는 파일 수정 시각). 없으면 날짜 + 「시각 확인 필요」 */
-const when = x => { const day = x.day || x.date || ""; if (!x.at) return day ? day + " · 시각 확인 필요" : "확인 필요"; return x.at.startsWith("파일 수정") && day && !x.at.includes(day) ? day + " · " + x.at : x.at; };
+const when = x => { const day = x.day || x.date || ""; if (!x.at) return day ? day + " · 시각 확인 필요" : "확인 필요"; return /^(파일|최종) 수정/.test(x.at) && day && !x.at.includes(day) ? day + " · " + x.at : x.at; };
 /* 마감: 글에 적힌 월/일을 연도까지 쓰고, 시각이 적혀 있지 않으면 그렇게 말한다 */
-const dueText = due => { const s = String(due || "").replace(/\*\*/g, ""); if (!s || s === "확인 필요") return "확인 필요"; const full = s.replace(/(^|[^\d-])(1[0-2]|0?[1-9])\/(3[01]|[12]\d|0?[1-9])(?![\d/])/g, (_, a, m, d) => `${a}${+m >= 11 ? 2026 : 2027}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`); return /\d{1,2}:\d{2}/.test(full) ? full : full + " · 시각 확인 필요"; };
+const dueText = due => { const s = String(due || "").replace(/\*\*/g, ""); if (!s || s === "확인 필요") return "확인 필요"; const full = s.replace(/(^|[^\d-])(1[0-2]|0?[1-9])\/(3[01]|[12]\d|0?[1-9])(?![\d/])/g, (_, a, m, d) => `${a}${+m >= 11 ? 2026 : 2027}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`); const keep = full.replace(/(\d{4})-(\d{2})-(\d{2})/g, "$1\u2011$2\u2011$3");  /* 날짜는 줄 중간에서 끊지 않는다 */
+  return /\d{1,2}:\d{2}/.test(keep) ? keep : keep + " · 시각 확인 필요"; };
 const dayLabel = d => `${+d.slice(5, 7)}/${+d.slice(8, 10)}(${"일월화수목금토"[new Date(d + "T12:00:00+09:00").getUTCDay()]})`;
 
 function md(src) {
