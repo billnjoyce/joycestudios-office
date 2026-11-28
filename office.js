@@ -117,7 +117,7 @@ function layout(depts, people, ceoDepts = [], groups = {}) {
 }
 const OVERFLOW = {dining: ["cafeSeat"], cafeSeat: ["cafeQ"], meet: ["meet2"], meet2: ["meet"], snack: ["stretch", "nap"], stretch: ["snack", "nap"], nap: ["stretch"]};
 /* 자리를 비운 상태의 이름과 색 (책상 팻말·우측 패널 공통) */
-const TAGS = {"확인 필요": "#6a5a20", "활동 없음": "#4a5066", "이동 중": "#2a8c9c", "외출 중": "#8e5bd6", "외근 중": "#c0662b", "회의 중": "#c23b55", "점심": "#d1901c", "휴식": "#2f8f6b", "화장실": "#3a7bd5", "카페": "#8a5a3c", "퇴근": "#4a5066", "출근 전": "#5f6678", "휴무": "#5f6678", "출근 중": "#2a8c9c", "자리 비움": "#6d7a3a", "보고 중": "#b8446b", "점검 중": "#b8446b", "복귀 중": "#2a8c9c"};
+const TAGS = {"확인 필요": "#6a5a20", "활동 없음": "#4a5066", "이동 중": "#2a8c9c", "외출 중": "#8e5bd6", "외근 중": "#c0662b", "회의 중": "#c23b55", "서면 취합": "#a8283f", "점심": "#d1901c", "휴식": "#2f8f6b", "화장실": "#3a7bd5", "카페": "#8a5a3c", "퇴근": "#4a5066", "출근 전": "#5f6678", "휴무": "#5f6678", "출근 중": "#2a8c9c", "자리 비움": "#6d7a3a", "보고 중": "#b8446b", "점검 중": "#b8446b", "복귀 중": "#2a8c9c"};
 const areaAt = (x, y) => Object.values(AREAS).find(a => x > a.x && x < a.x + a.w && y > a.y && y < a.y + a.h);
 const hash = s => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.codePointAt(0), 16777619); return h >>> 0; };
 const rnd = (s, n) => hash(s + "|" + n) / 4294967296;
@@ -152,7 +152,7 @@ const Office = {
     const pr = this.data.presence, now = Date.now() / 1000, m = Math.floor(this.minute);
     const clock = t => new Intl.DateTimeFormat("ko-KR", {timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23"}).format(t * 1000);
     const slot = this.data.today === this.day && (this.data.slots || []).find(s => s.who.includes(p.id) && m >= s.start && m < s.end);
-    if (slot) return {act: "meet", tag: "회의 중", to: "meet", text: slot.title};
+    if (slot) return {act: "meet", tag: slot.mode === "서면 취합" ? "서면 취합" : "회의 중", to: "meet", text: slot.title};
     const today = (p.works || []).find(w => w.today && w.day === this.day), title = today ? today.title : "업무 중 · 업무 제목 확인 필요";
     if (p.kind === "ceo") return {act: "work", to: "desk", text: "대표 (접속 중인 본인)"};
     if (!pr || !pr.checked || now - pr.checked > 600) return {act: "off", tag: "확인 필요", text: pr && pr.checked ? `확인 필요 · 마지막 확인 ${clock(pr.checked)}` : "확인 필요 · 활동 기록 없음"};
@@ -405,8 +405,9 @@ function draw(c, t) {
   /* 회의 중 표시 */
   for (const [id, who] of Object.entries(meeting)) { const a = AREAS[id], host = who.find(p => p.state.host || p.kind === "head" || p.kind === "ceo");
     const names = [...new Set(who.map(p => p.state.text.replace(/ 진행$/, "")))];
-    const label = `● 회의 중 · ${names.length > 1 ? names.length + "건" : names[0]} · ${who.length}명`, b = boxOf(c, label, a.x + a.w / 2, a.y + 28, 8.5);
-    placed.push(b.r); text(c, label, b.x, b.y, "#fff", 8.5, "#a8283fee");
+    const written = who.every(p => p.state.tag === "서면 취합"), kind = written ? "서면 취합(대면 아님)" : "회의 중";
+    const label = `● ${kind} · ${who.length}명`, sub = names.length > 1 ? names.length + "건" : names[0].length > 24 ? names[0].slice(0, 23) + "…" : names[0];
+    for (const [s, dy] of [[label, a.h - 30], [sub, a.h - 17]]) { const b = boxOf(c, s, a.x + a.w / 2, a.y + dy, 8.5)  /* 방 아래 빈 곳: 방 이름·얼굴을 가리지 않게 */; placed.push(b.r); text(c, s, b.x, b.y, "#fff", 8.5, "#a8283fee"); }
     if (host && Math.floor(t * 2) % 2) px(c, host.x - 2, host.y - 50, 4, 4, "#ffcf5c"); }
   /* 자리를 떠난 사람의 이름표·말풍선: 겹치면 생략 */
   const order = list.slice().sort((a, b) => (Office.selected === b.id) - (Office.selected === a.id) || a.path.length - b.path.length);
