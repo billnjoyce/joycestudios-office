@@ -11,6 +11,10 @@ const hm = m => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(Math.fl
 /* 기기 시간대와 상관없이 Asia/Seoul 현재 시각 */
 const SEOUL = new Intl.DateTimeFormat("en-CA", {timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"});
 const kstNow = () => { const v = Object.fromEntries(SEOUL.formatToParts(new Date()).map(x => [x.type, x.value])); return {m: +v.hour * 60 + +v.minute + +v.second / 60, day: `${v.year}-${v.month}-${v.day}`}; };
+/* 날짜에는 시각까지: 자료의 at(적힌 시각 또는 파일 수정 시각). 없으면 날짜 + 「시각 확인 필요」 */
+const when = x => { const day = x.day || x.date || ""; if (!x.at) return day ? day + " · 시각 확인 필요" : "확인 필요"; return x.at.startsWith("파일 수정") && day && !x.at.includes(day) ? day + " · " + x.at : x.at; };
+/* 마감: 글에 적힌 월/일을 연도까지 쓰고, 시각이 적혀 있지 않으면 그렇게 말한다 */
+const dueText = due => { const s = String(due || "").replace(/\*\*/g, ""); if (!s || s === "확인 필요") return "확인 필요"; const full = s.replace(/(^|[^\d-])(1[0-2]|0?[1-9])\/(3[01]|[12]\d|0?[1-9])(?![\d/])/g, (_, a, m, d) => `${a}${+m >= 11 ? 2026 : 2027}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`); return /\d{1,2}:\d{2}/.test(full) ? full : full + " · 시각 확인 필요"; };
 const dayLabel = d => `${+d.slice(5, 7)}/${+d.slice(8, 10)}(${"일월화수목금토"[new Date(d + "T12:00:00+09:00").getUTCDay()]})`;
 
 function md(src) {
@@ -78,12 +82,12 @@ function range(day) {
 const KINDS = ["회의", "업무", "보고 대기", "막힘"];
 function eventDetail(e) {
   const row = (k, v) => `<tr><th>${k}</th><td>${esc(v || "확인 필요").replace(/\n/g, "<br>")}</td></tr>`;
-  return `<button data-evback>← 상황 목록</button><h3>${esc(e.kind)} · 실제 기록</h3><div class="card md"><table>` + row("제목", e.title) + row("참석·담당", e.who) + row("요약", e.summary) + row("상태", e.status) + row("기한", e.due) + row("근거 날짜", e.date) + row("근거", e.source) + `</table></div>`;
+  return `<button data-evback>← 상황 목록</button><h3>${esc(e.kind)} · 실제 기록</h3><div class="card md"><table>` + row("제목", e.title) + row("참석·담당", e.who) + row("요약", e.summary) + row("상태", e.status) + row("기한", e.kind === "보고 대기" ? dueText(e.due) : e.due) + row("근거 일시", when(e)) + row("근거", e.source) + `</table></div>`;
 }
 function eventList() {
   const all = (D.events || []).map((e, i) => ({e, i}));
   let h = `<h3 id="evHead">상황 (회사 기록 · 자료 기준 ${esc(D.built)})</h3><div class="chips">` + KINDS.map(k => `<button data-evkind="${k}" class="${k === evKind ? "on" : ""}">${k} ${noData() ? "—" : all.filter(x => x.e.kind === k).length}</button>`).join("") + `</div>`;
-  if (evKind) h += all.filter(x => x.e.kind === evKind).slice(0, 40).map(({e, i}) => `<div class="row" data-ev="${i}">${esc(e.title)}<small>${esc(e.date)} · ${esc(e.who)}</small></div>`).join("") || known("");
+  if (evKind) h += all.filter(x => x.e.kind === evKind).slice(0, 40).map(({e, i}) => `<div class="row" data-ev="${i}">${esc(e.title)}<small>${esc(when(e))} · ${esc(e.who)}</small></div>`).join("") || known("");
   return h;
 }
 /* 목표 구조(4-5): 지금 → 6개월 차 → 12개월 차 한눈에, 그 아래 월별 경로와 라인별 목표. 계획서 값만, 실적이 없으면 「확인 필요」 */
@@ -126,10 +130,10 @@ function render() {
     const most = Math.max(1, ...counts.map(c => c[1]));
     h += `<h3>부서별 ${esc(day)} 산출물 (파일 수 · 1인 최근 6건까지 집계)</h3>` + known(counts.map(([d, n]) => goalBar(d, n, most, n + "건")).join(""));
     const notices = D.docs.map((d, i) => ({d, i})).filter(x => x.d.cat === "공지").slice(0, 3);
-    h += `<h3>최근 공지</h3>` + (notices.map(({d, i}) => `<div class="row" data-doc="${i}">${esc(d.title)}<small>${esc(d.day)}</small></div>`).join("") || (na ? UNKNOWN : "<p>공지 없음</p>"));
+    h += `<h3>최근 공지</h3>` + (notices.map(({d, i}) => `<div class="row" data-doc="${i}">${esc(d.title)}<small>${esc(when(d))}</small></div>`).join("") || (na ? UNKNOWN : "<p>공지 없음</p>"));
     const feed = P.flatMap(p => (p.works || []).filter(w => w.today).map(w => ({p, w}))).sort((a, b) => b.w.time.localeCompare(a.w.time)).slice(0, 25);
     h += `<h3>${esc(day)} 작업 기록 (파일 수정 시각)</h3>` + (feed.map(x => `<div class="row" data-p="${esc(x.p.id)}"><b>${x.w.time}</b> ${esc(x.p.name)}<small>${esc(x.w.title)}</small></div>`).join("") || (na ? UNKNOWN : "<p>기록 없음</p>"));
-    if (D.meetings.length) h += `<h3>오늘 회의록</h3>` + D.meetings.map(m => `<div class="row"><span class="tag">${esc(m.dept)}</span>${esc(m.title)}</div>`).join("");
+    if (D.meetings.length) h += `<h3>오늘 회의록</h3>` + D.meetings.map(m => `<div class="row"><span class="tag">${esc(m.dept)}</span>${esc(m.title)}<small>${esc(when(m))}</small></div>`).join("");
   } else if (tab === "chat") h += chatsView();
   else if (tab === "staff") {
     if (person) {
@@ -138,14 +142,14 @@ function render() {
       const line = (k, v) => `<tr><th>${k}</th><td>${v}</td></tr>`;
       h += `<button class="gold" data-mine="${esc(person.id)}" style="width:100%;min-height:44px;margin-bottom:8px">📚 기록 모아 보기</button>`;
       h += `<h3>현재 업무·일감 (자료 기준 ${esc(D.built)})</h3><div class="card md"><table>`
-        + line("현재 업무", today ? `${esc(today.title)}<br><small>${esc(today.day)} ${esc(today.time)} 기록</small>` : "확인 필요 (오늘 기록 없음)")
+        + line("현재 업무", today ? `${esc(today.title)}<br><small>${esc(when(today))}</small>` : "확인 필요 (오늘 기록 없음)")
         + line("지원 프로젝트", esc(person.project || "확인 필요"))
         + line("Jira 일감", "확인 필요 (연동 전)")
         + line("산출물 경로", works.map(w => `<code>${esc(w.path || "확인 필요")}</code>`).join("<br>") || "확인 필요")
         + line("소스 저장소", "확인 필요") + `</table></div>`;
       if (person.job) h += `<h3>맡은 일</h3><div class="card md">${md(person.job)}</div>`;
       if (person.profile) h += `<h3>프로필 (가상의 전문가 설정)</h3><div class="card md">${md(person.profile)}</div>`;
-      h += `<h3>최근 산출물</h3>` + ((person.works || []).map(w => `<details class="card"><summary>${w.today ? '<span class="tag t">오늘</span>' : ""}${esc(w.day)} · ${esc(w.title)}</summary><div class="md" data-w="${esc(w.h || "")}">${w.text !== undefined || w.open ? md(bodyText(w)) : "불러오는 중…"}</div></details>`).join("") || "<p>아직 기록된 산출물이 없습니다.</p>");
+      h += `<h3>최근 산출물</h3>` + ((person.works || []).map(w => `<details class="card"><summary>${w.today ? '<span class="tag t">오늘</span>' : ""}${esc(when(w))} · ${esc(w.title)}</summary><div class="md" data-w="${esc(w.h || "")}">${w.text !== undefined || w.open ? md(bodyText(w)) : "불러오는 중…"}</div></details>`).join("") || "<p>아직 기록된 산출물이 없습니다.</p>");
     } else {
       h += `<input class="search" placeholder="이름·부서·역할 검색" value="${esc(query)}"><div id="list"></div>`;
     }
@@ -156,7 +160,7 @@ function render() {
     h += `<h3>핵심 지표 (${esc(B.metricsDay || "확인 필요")})</h3>` + known(B.tiles.map(k => `<div class="row">${esc(k.k)} <b>${esc(k.v)}</b><small>${esc(k.s)}</small></div>`).join(""));
   } else if (tab === "past") {
     const H = D.history || [], day = pickDay || D.today;
-    if (pickItem !== null && H[pickItem]) { const x = H[pickItem]; h += `<button data-pastback>← 기록 목록</button><h3>${esc(x.kind)} · ${esc(x.date)} · ${esc(x.who)}</h3><p><b>${esc(x.title)}</b><br><small><code>${esc(x.path || "")}</code></small></p><div class="card md">${md(bodyText(x))}</div>`; }
+    if (pickItem !== null && H[pickItem]) { const x = H[pickItem]; h += `<button data-pastback>← 기록 목록</button><h3>${esc(x.kind)} · ${esc(x.who)}</h3><p>${esc(when(x))}</p><p><b>${esc(x.title)}</b><br><small><code>${esc(x.path || "")}</code></small></p><div class="card md">${md(bodyText(x))}</div>`; }
     else {
       const [from, to] = range(day), who = pickWho && Office.byId[pickWho];
       const found = H.map((x, i) => ({x, i})).filter(({x}) => x.date >= from && x.date <= to && (!who || (x.ids || []).includes(who.id))).sort((a, b) => b.x.date.localeCompare(a.x.date) || a.i - b.i);
@@ -165,14 +169,14 @@ function render() {
         + `<div class="chips">${Object.entries(SPANS).map(([k, n]) => `<button data-span="${k}" class="${pickSpan === k ? "on" : ""}">${n}</button>`).join("")}</div>`
         + (pickSpan === "range" ? date("from", from, "시작일") + date("to", to, "종료일") : date("day", day, "기준일"))
         + `<p>${esc(from)} ~ ${esc(to)} · ${noData() ? "확인 필요" : found.length + "건"}</p>`;
-      h += noData() ? UNKNOWN : found.map(({x, i}) => `<div class="row" data-past="${i}"><span class="tag">${esc(x.kind)}</span>${esc(x.title)}<small>${esc(x.date)} · ${esc(x.who)}</small></div>`).join("") || "<p>기록 없음</p>";
+      h += noData() ? UNKNOWN : found.map(({x, i}) => `<div class="row" data-past="${i}"><span class="tag">${esc(x.kind)}</span>${esc(x.title)}<small>${esc(when(x))} · ${esc(x.who)}</small></div>`).join("") || "<p>기록 없음</p>";
       h += `<p style="color:var(--sub)">파일 기록 기준입니다. 업무는 담당자 산출물, 회의는 회의록의 참석·제목에 이름이 있는 것, 보고는 부서장에게 묶습니다. 평가·점수는 없습니다.</p>`;
     }
   } else if (tab === "deploy") {
     const L = D.deploys || [], day = pickDay || D.today, e = depItem !== null && L[depItem];
     if (e) {
       const row = (k, v) => `<tr><th>${k}</th><td>${esc(v || "확인 필요")}</td></tr>`;
-      h += `<button data-depback>← 배포 이력</button><h3>${esc(e.kind)}</h3><div class="card md"><table>` + row("배포 시각(서울)", e.at) + row("기록 날짜", e.date) + row("대상", e.target) + row("버전", e.version) + row("채널", e.channel) + row("상태", e.status) + row("상세", e.detail) + row("근거", e.source) + `</table></div>`;
+      h += `<button data-depback>← 배포 이력</button><h3>${esc(e.kind)}</h3><div class="card md"><table>` + row("배포 시각(서울)", e.at) + row("대상", e.target) + row("버전", e.version) + row("채널", e.channel) + row("상태", e.status) + row("상세", e.detail) + row("근거", e.source) + `</table></div>`;
     } else {
       const [from, to] = range(day), targets = [...new Set(L.map(x => x.target))].sort();
       const found = L.map((x, i) => ({x, i})).filter(({x}) => x.date >= from && x.date <= to && (!depTarget || x.target === depTarget));
@@ -186,15 +190,15 @@ function render() {
     }
   } else if (tab === "docs") {
     const cats = [...new Set(D.docs.map(d => d.cat))];
-    if (docIdx !== null) { const d = D.docs[docIdx]; h += `<button data-docback>← 목록</button><h3>${esc(d.cat)} · ${esc(d.day)}</h3><div class="card md">${md(bodyText(d))}</div>`; }
+    if (docIdx !== null) { const d = D.docs[docIdx]; h += `<button data-docback>← 목록</button><h3>${esc(d.cat)}</h3><p>${esc(when(d))}</p><div class="card md">${md(bodyText(d))}</div>`; }
     else h += `<input class="search" placeholder="${D.docs.some(d => d.text === undefined) ? "문서 제목에서 검색" : "모든 문서에서 검색"}" value="${esc(query)}"><div class="chips">${cats.map(c => `<button data-cat="${esc(c)}" class="${c === docCat ? "on" : ""}">${esc(c)} ${D.docs.filter(d => d.cat === c).length}</button>`).join("")}</div><div id="list"></div>`;
     if (docIdx === null && noData()) h += UNKNOWN;
   } else if (tab === "decide") {
-    h += todoSummary() + `<h3>CEO 결정 대기 (${decisionsKnown() ? D.board.decisions.length + "건" : "확인 필요"})</h3>` + (decisionsKnown() ? "" : UNKNOWN) + D.board.decisions.map(x => `<div class="row"><span class="tag">${esc(x.no)}</span><b>${esc(x.due.replace(/\*\*/g, ""))}</b> ${esc(x.dept)}<small>${esc(x.item.replace(/\*\*/g, ""))}</small></div>`).join("");
+    h += todoSummary() + `<h3>CEO 결정 대기 (${decisionsKnown() ? D.board.decisions.length + "건" : "확인 필요"})</h3>` + (decisionsKnown() ? "" : UNKNOWN) + D.board.decisions.map(x => `<div class="row"><span class="tag">${esc(x.no)}</span><b>${esc(dueText(x.due))}</b> ${esc(x.dept)}<small>${esc(x.item.replace(/\*\*/g, ""))}</small></div>`).join("");
   } else {
     const i = D.docs.findIndex(d => d.cat === "일정");
     h += `<h3>정기 자동 업무</h3>` + known(D.routines.map(r => `<div class="row">${esc(r)}</div>`).join(""));
-    h += `<h3>일정</h3><div class="card md">${i < 0 ? "<p>확인 필요</p>" : md(bodyText(D.docs[i]))}</div>`;
+    h += `<h3>일정</h3>${i < 0 ? "" : `<p>${esc(when(D.docs[i]))}</p>`}<div class="card md">${i < 0 ? "<p>확인 필요</p>" : md(bodyText(D.docs[i]))}</div>`;
   }
   el.innerHTML = h; el.scrollTop = top;
   ceoRefresh();
@@ -208,7 +212,7 @@ function list() {
   const q = query.trim().toLowerCase();
   if (noData()) box.innerHTML = tab === "staff" ? UNKNOWN : "";
   else if (tab === "staff") { const found = Office.people.filter(p => !q || (p.name + p.dept + p.role + (p.hq || "") + (p.team || "") + (p.rank || "")).toLowerCase().includes(q)); box.innerHTML = (q ? found.map(personRow).join("") : orgList(found)) || "<p>결과 없음</p>"; }
-  else box.innerHTML = D.docs.map((d, i) => ({d, i})).filter(({d}) => q ? (d.title + (d.text || "")).toLowerCase().includes(q) : d.cat === docCat).map(({d, i}) => `<div class="row" data-doc="${i}"><span class="tag">${esc(d.cat)}</span>${esc(d.title)}<small>${esc(d.day)}</small></div>`).join("") || "<p>결과 없음</p>";
+  else box.innerHTML = D.docs.map((d, i) => ({d, i})).filter(({d}) => q ? (d.title + (d.text || "")).toLowerCase().includes(q) : d.cat === docCat).map(({d, i}) => `<div class="row" data-doc="${i}"><span class="tag">${esc(d.cat)}</span>${esc(d.title)}<small>${esc(when(d))}</small></div>`).join("") || "<p>결과 없음</p>";
 }
 function setTab(t) { tab = t; query = ""; docIdx = null; evSel = null; pickItem = null; depItem = null; document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === t)); $("#panel").scrollTop = 0; render(); }
 $("#tabs").onclick = e => { const t = e.target.dataset.t; if (t) { Office.selected = null; setTab(t); } };
@@ -252,7 +256,7 @@ function openBoard(period) {
   if (period === "년") body = `<div class="box"><h3>12개월 파이프라인 · 12개월 차 월매출 ${B.goals.revenue.length ? "₩" + topOf(B.goals.revenue).toLocaleString() + "만" : "확인 필요"}</h3>${B.goals.lines.map(([n, v]) => goalBar(n, v, topOf(B.goals.lines), "₩" + v.toLocaleString() + "만")).join("") || none}<p style="color:var(--sub);margin-top:8px">라인별 실적·연간 달성률: 확인 필요 (매출 연동 전이라 목표만 표시합니다).</p></div><div class="box"><h3>채널 장기 목표</h3>${tbl("", B.goals.channels)}</div>`;
   el.innerHTML = `<div class="bh"><h1>📈 JOYCE STUDIOS 현황판</h1><span>지표 ${esc(B.metricsDay || "확인 필요")} · 빨강 증가 / 파랑 감소 / 노랑 비교 없음</span><div class="sp"></div>${["일", "월", "년"].map(p => `<button data-per="${p}" class="${p === period ? "on" : ""}">${p} 단위</button>`).join("")}<button data-close class="gold">사무실로 ✕</button></div>
     ${D.warn ? `<p class="miss">⚠ ${esc(D.warn)}</p>` : ""}<div class="tiles">${B.tiles.length ? "" : none}${[...B.tiles.slice(0, 1), ...monthTiles(B), ...B.tiles.slice(1)].map(k => `<div class="tile ${k.tone}"><span>${esc(k.k)}</span><b>${esc(k.v)}</b><span>${esc(k.s)}</span></div>`).join("")}</div><div class="boxes">${body}
-    <div class="box"><h3>CEO 결정 대기 상위 12건</h3>${!decisionsKnown() ? none : B.decisions.length ? `<table><tr><th>번호</th><th>기한</th><th>부서</th><th>항목</th></tr>${t(B.decisions.slice(0, 12).map(x => [x.no, x.due, x.dept, x.item]))}</table>` : "<p>대기 0건</p>"}</div></div>`;
+    <div class="box"><h3>CEO 결정 대기 상위 12건</h3>${!decisionsKnown() ? none : B.decisions.length ? `<table><tr><th>번호</th><th>기한</th><th>부서</th><th>항목</th></tr>${t(B.decisions.slice(0, 12).map(x => [x.no, dueText(x.due), x.dept, x.item]))}</table>` : "<p>대기 0건</p>"}</div></div>`;
   el.hidden = false;
 }
 $("#board").onclick = e => { const k = (e.target.closest("button") || e.target).dataset; if (k.cmp || k.rank || k.plat || k.rsort || k.chan) { chanKpi = k.chan || chanKpi; cmpBasis = k.cmp || cmpBasis; rankKey = k.rank || rankKey; revSort = k.rsort || revSort; if (k.plat) revPlat = k.plat === "*" ? "" : k.plat; const y = $("#board").scrollTop; openBoard("일"); $("#board").scrollTop = y; } if (e.target.dataset.per) openBoard(e.target.dataset.per); if ("close" in e.target.dataset) $("#board").hidden = true; };
@@ -363,7 +367,7 @@ function apply(data) {
   if (Office.selected && !Office.byId[Office.selected]) Office.selected = null;
   $("#warn").textContent = data.warn ? "⚠ " + data.warn : ""; $("#warn").hidden = !data.warn;
   $("#built").textContent = "자료 기준 " + data.built;
-  const items = data.board.tiles.map(k => `<span><b>${esc(k.k)}</b>${esc(k.v)}</span>`).concat(data.board.decisions.slice(0, 6).map(x => `<span><b>결정 ${esc(x.no)}</b>${esc(x.due)} ${esc(x.item.replace(/\*\*/g, "").slice(0, 40))}</span>`));
+  const items = data.board.tiles.map(k => `<span><b>${esc(k.k)}</b>${esc(k.v)}</span>`).concat(data.board.decisions.slice(0, 6).map(x => `<span><b>결정 ${esc(x.no)}</b>${esc(dueText(x.due))} ${esc(x.item.replace(/\*\*/g, "").slice(0, 40))}</span>`));
   $("#tickerIn").innerHTML = items.join("").replace(/\*\*/g, "") || "<span><b>지표</b>확인 필요</span>";
   $("#stale").hidden = data.today === kstNow().day;
 }

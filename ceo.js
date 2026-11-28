@@ -9,6 +9,8 @@ const chatsKnown = () => !!(D && D.presence && D.presence.checked);
 const chatList = () => (D && D.presence && D.presence.chats) || [];
 const ago = sec => { if (!sec) return "확인 필요"; const m = Math.max(0, Math.floor((Date.now() / 1000 - sec) / 60)); return m < 1 ? "방금" : m < 60 ? m + "분 전" : m < 1440 ? Math.floor(m / 60) + "시간 전" : Math.floor(m / 1440) + "일 전"; };
 const stamp = sec => sec ? new Intl.DateTimeFormat("ko-KR", {timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23"}).format(sec * 1000) : "확인 필요";
+/* 실제 시각(밀리초)이 있는 기록만 초까지 */
+const fullStamp = ms => new Intl.DateTimeFormat("sv-SE", {timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"}).format(ms) + " KST";
 const isoStamp = s => s ? stamp(Date.parse(s) / 1000) : "확인 필요";
 
 /* ---------- 사용량·요금 ---------- */
@@ -85,7 +87,7 @@ function inboxBox() {
   const buttons = ib.stale ? '<p class="miss">로그인한 지 30분이 지났습니다. 다시 로그인해야 보낼 수 있습니다.</p><button class="gold" data-ib="relogin">다시 로그인</button>'
     : ib.confirm ? `<p class="miss">위 글을 「${esc(targetName(ib.confirm.to))}」 앞으로 보냅니다(${via}). 보낸 글은 고치거나 지울 수 없습니다.</p><div class="acts"><button class="gold" data-ib="yes">확인, 보냅니다</button><button data-ib="no">취소</button></div>`
     : `<button class="gold" data-ib="ask" ${ib.busy ? "disabled" : ""}>${ib.busy ? "보내는 중…" : "바로 보내기(시험)"}</button>`;
-  const recent = ib.recent === null ? '<p class="miss">최근 보낸 글: 확인 필요</p>' : ib.recent.length ? ib.recent.map(m => `<div class="row">${esc(m.text)}<small>${esc(stamp(m.at / 1000))} · 받는 곳 ${esc(targetName(m.to || "확인 필요"))}</small></div>`).join("") : "<p>보낸 글 없음</p>";
+  const recent = ib.recent === null ? '<p class="miss">최근 보낸 글: 확인 필요</p>' : ib.recent.length ? ib.recent.map(m => `<div class="row">${esc(m.text)}<small>${esc(m.at ? fullStamp(m.at) : "시각 확인 필요")} · 받는 곳 ${esc(targetName(m.to || "확인 필요"))}</small></div>`).join("") : "<p>보낸 글 없음</p>";
   return `<div class="card send direct" id="directBox">${title}<p><b>이 칸만 오피스가 전송합니다</b></p>${pick}<p class="miss">비밀번호·키·계정 값은 입력하지 마세요. 여기서 보낸 글은 승인으로 처리되지 않습니다(게시·결제·계정·배포·삭제 등은 CEO 채팅에서 다시 확인). 하루 30건까지 전달됩니다.</p>`
     + `<textarea id="cto" maxlength="500" aria-label="바로 보낼 글" placeholder="500자까지" ${ib.confirm || ib.busy ? "readonly" : ""}>${esc(ib.text)}</textarea><small id="ctoN">${ib.text.length}/500</small>${buttons}<p role="status">${esc(ib.status)}</p>`
     + `<h3>최근 보낸 글 5개</h3>${recent}<button data-ib="reload">다시 불러오기</button></div>`;
@@ -157,7 +159,7 @@ const phrase = (x, type) => `${subject(x)}: ${type === "ok" ? "승인합니다."
 const editor = key => `<textarea data-draft="${esc(key)}" aria-label="보낼 문구">${esc(drafts[key])}</textarea><div class="acts"><button class="gold" data-copydraft="${esc(key)}">문구 복사</button>${openLink}</div><small>복사만 합니다. 붙여넣어 보내야 전달됩니다.</small>`;
 function todoCard(x, over) {
   const key = todoKey(x), row = (k, v) => v ? `<p><span>${k}</span> ${esc(v)}</p>` : "";
-  return `<div class="card todo ${over ? "over" : ""}"><label><input type="checkbox" data-pick="${esc(key)}" ${picked.has(key) ? "checked" : ""}><span class="tag">${esc(x.no)}</span><b>${over ? "기한 지남 · " : x.date === kstNow().day ? "오늘 · " : ""}${esc(x.due)}</b> ${esc(x.dept)}</label>`
+  return `<div class="card todo ${over ? "over" : ""}"><label><input type="checkbox" data-pick="${esc(key)}" ${picked.has(key) ? "checked" : ""}><span class="tag">${esc(x.no)}</span><b>${over ? "기한 지남 · " : x.date === kstNow().day ? "오늘 · " : ""}${esc(dueText(x.due))}</b> ${esc(x.dept)}</label>`
     + `<p class="what">${esc(x.item)}</p>${row("권장", x.advice)}${row("할 일", x.action)}${row("비용", x.cost)}`
     + `<div class="acts">${Object.entries(TYPES).map(([t, n]) => `<button data-make="${t}" data-key="${esc(key)}">${n} 문구</button>`).join("")}</div>${editing.has(key) ? editor(key) : ""}</div>`;
 }
@@ -170,7 +172,7 @@ function drawTodo() {
   const sec = (title, rows, html) => rows.length ? `<h3>${title} ${rows.length}건</h3>${rows.map(html).join("")}` : "";
   const bulk = picked.size ? `<div id="bulk"><b>${picked.size}건 선택</b>${Object.entries(TYPES).map(([t, n]) => `<button data-bulk="${t}">${n} 문구</button>`).join("")}<button data-clear>선택 해제</button>${editing.has("bulk") ? editor("bulk") : ""}</div>` : "";
   el.innerHTML = `<div class="bh"><h1>✅ 내가 할 일</h1><div class="sp"></div><button data-tclose class="gold">사무실로 ✕</button></div><div class="todowrap">`
-    + `<p>승인 대기 목록 ${esc(D.board.todoSource || "확인 필요")} · 화면 자료 ${esc(D.built)}. 여기서는 승인·전송되지 않습니다. 문구를 복사해 「00 CEO」 또는 「03 전 부서 지시」 채팅에 보내세요.</p>`
+    + `<p>승인 대기 목록 ${esc(when({day: D.board.todoSource, at: D.board.todoSourceAt}))} · 화면 자료 ${esc(D.built)}. 여기서는 승인·전송되지 않습니다. 문구를 복사해 「00 CEO」 또는 「03 전 부서 지시」 채팅에 보내세요.</p>`
     + (known_ ? "" : `<p class="miss">확인 필요: 승인 대기 목록을 읽지 못했습니다.</p>`)
     + (known_ ? sec("⚠ 기한 지난 승인 대기", g.over, x => todoCard(x, true)) : "")
     + (chatsKnown() ? sec("답이 필요한 채팅", g.need, needCard) || "<p>답 필요 표시가 있는 채팅 0개</p>" : `<p class="miss">답이 필요한 채팅: 확인 필요</p>`)
