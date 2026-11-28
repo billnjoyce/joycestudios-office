@@ -2,6 +2,9 @@
    이 화면은 아무것도 보내거나 승인하지 않는다. 문구를 만들어 복사하고, 보내기는 공식 Claude 화면에서 CEO가 한다 */
 const CLAUDE_URL = "https://claude.ai/code";
 const openLink = `<a class="btn gold" href="${CLAUDE_URL}" target="_blank" rel="noopener noreferrer">Claude에서 열기</a>`;
+/* 바로 가기: 형식이 맞는 원격 세션 식별자가 있을 때만 claude.ai/code 아래 주소를 만든다 */
+const chatUrl = c => c && /^session_[A-Za-z0-9]{10,60}$/.test(c.rc || "") ? CLAUDE_URL + "/" + encodeURIComponent(c.rc) : "";
+const chatLink = c => chatUrl(c) ? `<a class="btn gold" href="${esc(chatUrl(c))}" target="_blank" rel="noopener noreferrer">이 채팅 바로 열기</a>` : `<span class="norc">바로 가기 미지원</span>${openLink}`;
 const chatsKnown = () => !!(D && D.presence && D.presence.checked);
 const chatList = () => (D && D.presence && D.presence.chats) || [];
 const ago = sec => { if (!sec) return "확인 필요"; const m = Math.max(0, Math.floor((Date.now() / 1000 - sec) / 60)); return m < 1 ? "방금" : m < 60 ? m + "분 전" : m < 1440 ? Math.floor(m / 60) + "시간 전" : Math.floor(m / 1440) + "일 전"; };
@@ -28,8 +31,8 @@ function chatState(c) {
   else if (c.last && D.presence.checked - c.last <= 600) out.push('<span class="tag t">작업 중</span>');
   return out.join("");
 }
-const chatRow = c => `<div class="card chat"><div>${chatState(c)}<b>${esc(c.name)}</b><small>마지막 활동 ${esc(stamp(c.last))} (${esc(ago(c.last))})</small></div><div class="acts"><button data-write="${esc(c.name)}">글 쓰기</button><button data-copy="${esc(c.name)}">이름 복사</button>${openLink}</div></div>`;
-const linkNote = `<p class="note2">「Claude에서 열기」는 채팅 목록(claude.ai/code)을 엽니다. 채팅별 바로 가기는 미지원이므로 복사한 이름으로 찾아 들어가세요. 이 Mac의 채팅은 Remote Control에 연결된 것만 목록에 보이고 Mac이 켜져 있어야 합니다. 휴대폰에서 Claude 앱으로 바로 열리는지는 확인 필요입니다.</p>`;
+const chatRow = c => `<div class="card chat"><div>${chatState(c)}<b>${esc(c.name)}</b><small>마지막 활동 ${esc(stamp(c.last))} (${esc(ago(c.last))})</small></div><div class="acts"><button data-write="${esc(c.name)}">글 쓰기</button><button data-copy="${esc(c.name)}">이름 복사</button>${chatLink(c)}</div></div>`;
+const linkNote = `<p class="note2">「이 채팅 바로 열기」는 원격 제어(Remote Control)가 켜진 채팅의 주소를 엽니다. 같은 Claude 계정으로 로그인해야 하고 Mac이 켜져 있어야 합니다. 실제로 그 채팅이 열리는지는 확인 필요이며, 열리지 않으면 「이름 복사」 후 claude.ai/code 목록에서 찾으세요. 휴대폰에서 Claude 앱으로 바로 열리는지는 확인 필요입니다.</p>`;
 function chatsView() {
   const list = chatList(), sections = [...new Set(list.map(c => c.section))];
   return inboxBox() + sendBox() + usageCard() + `<h3>채팅 (확인 시각 ${esc(stamp(D.presence && D.presence.checked))})</h3>` + linkNote
@@ -86,7 +89,7 @@ function sendBox() {
   if (sendTo && !names.includes(sendTo)) sendTo = "";
   return `<div class="card send manual"><h3>다른 채팅: 복사해서 직접 보내기</h3><select id="msgTo" aria-label="보낼 채팅"><option value="">보낼 채팅 고르기</option>${names.map(n => `<option value="${esc(n)}" ${n === sendTo ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`
     + `<textarea id="msg" aria-label="보낼 글" placeholder="지시를 입력하세요 (키보드 받아쓰기 가능)">${esc(sendText)}</textarea><button data-send>복사하고 Claude 열기</button>`
-    + `<p id="sendNote">${esc(sendNote)}</p><small><b>자동 전송 아님.</b> 열린 화면에서 채팅 선택 → 붙여넣기 → 전송. 고른 채팅으로 바로 가기: 미지원.</small></div>`;
+    + `<p id="sendNote">${esc(sendNote)}</p><small><b>자동 전송 아님.</b> 열린 화면에서 채팅 선택 → 붙여넣기 → 전송. ${chatUrl(chatList().find(c => c.name === sendTo)) ? "고른 채팅의 주소를 엽니다(열리는지 확인 필요)." : sendTo ? "고른 채팅은 바로 가기 미지원: 목록이 열립니다." : "채팅에 따라 바로 가기가 없으면 목록이 열립니다."}</small></div>`;
 }
 /* 글이나 채팅을 바꾸면 이전 「복사했습니다」 안내는 더 맞지 않으므로 지운다 */
 function clearSendNote() { sendNote = ""; const el = $("#sendNote"); if (el) el.textContent = ""; }
@@ -98,7 +101,7 @@ function send() {
   const copied = navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(sendText) : Promise.reject();
   const text = sendText, to = sendTo;
   copied.then(() => text === sendText && to === sendTo && note(`복사했습니다. 「${sendTo}」 채팅에 붙여넣어 보내세요. (아직 전송되지 않았습니다)`), () => note("복사하지 못했습니다. 글을 직접 선택해 복사한 뒤 「Claude에서 열기」를 누르세요."));
-  window.open(CLAUDE_URL, "_blank", "noopener,noreferrer");
+  window.open(chatUrl(chatList().find(c => c.name === to)) || CLAUDE_URL, "_blank", "noopener,noreferrer");
 }
 
 /* ---------- 내가 할 일 ---------- */
@@ -124,7 +127,7 @@ function todoCard(x, over) {
 }
 function needCard(c) {
   const key = "chat|" + c.name;
-  return `<div class="card todo"><div><span class="tag need">답 필요</span><b>${esc(c.name)}</b><small>마지막 활동 ${esc(stamp(c.last))} (${esc(ago(c.last))}) · 무엇을 묻는지는 채팅에서 확인</small></div><div class="acts"><button data-copy="${esc(c.name)}">이름 복사</button><button data-reply="${esc(key)}">답 문구 쓰기</button>${openLink}</div>${editing.has(key) ? editor(key) : ""}</div>`;
+  return `<div class="card todo"><div><span class="tag need">답 필요</span><b>${esc(c.name)}</b><small>마지막 활동 ${esc(stamp(c.last))} (${esc(ago(c.last))}) · 무엇을 묻는지는 채팅에서 확인</small></div><div class="acts"><button data-copy="${esc(c.name)}">이름 복사</button><button data-reply="${esc(key)}">답 문구 쓰기</button>${chatLink(c)}</div>${editing.has(key) ? editor(key) : ""}</div>`;
 }
 function drawTodo() {
   const el = $("#todo"), g = todoGroups(), known_ = D.board.todoKnown, top = el.scrollTop;
@@ -177,7 +180,7 @@ document.addEventListener("click", e => {
   else if (d.clear !== undefined) { picked.clear(); editing.delete("bulk"); drawTodo(); }
 });
 document.addEventListener("input", e => { if (e.target.id === "cto") { ib.text = e.target.value; ib.status = ""; const n = $("#ctoN"); if (n) n.textContent = ib.text.length + "/500"; } if (e.target.id === "msg") { sendText = e.target.value; clearSendNote(); } const k = e.target.dataset && e.target.dataset.draft; if (k !== undefined) drafts[k] = e.target.value; });
-document.addEventListener("change", e => { if (e.target.id === "msgTo") { sendTo = e.target.value; clearSendNote(); return; } const k = e.target.dataset && e.target.dataset.pick; if (k === undefined) return; if (e.target.checked) picked.add(k); else picked.delete(k); editing.delete("bulk"); drawTodo(); });
+document.addEventListener("change", e => { if (e.target.id === "msgTo") { sendTo = e.target.value; clearSendNote(); e.target.blur(); render(); return; } const k = e.target.dataset && e.target.dataset.pick; if (k === undefined) return; if (e.target.checked) picked.add(k); else picked.delete(k); editing.delete("bulk"); drawTodo(); });
 /* details 의 펼침 상태는 다시 그려도 유지 */
 document.addEventListener("toggle", e => { const s = e.target.dataset && e.target.dataset.sec; if (s !== undefined) { if (e.target.open) openSections.add(s); else openSections.delete(s); } }, true);
 addEventListener("keydown", e => { if (e.key === "Escape") $("#todo").hidden = true; });
