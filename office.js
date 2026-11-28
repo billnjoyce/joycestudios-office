@@ -242,8 +242,6 @@ function look(p) {
   if (p.kind === "ceo") Object.assign(l, {shirt: "#1f2a44", tie: "#ffcf5c", style: 1, glasses: true, crown: true});
   if (p.kind === "coo") Object.assign(l, {shirt: "#6d2a58", accent: "#fff6fb", skin: "#fbe0c8", style: -1, hair: "#3a1f2b", hairLight: "#8a4a62", glasses: false, phones: false, crown: true, skirt: "#3f1836", beauty: "coo", female: true, tie: null});
   if (p.kind === "sec") Object.assign(l, {shirt: "#e8789a", accent: "#ffffff", skin: "#fde4d0", style: -1, hair: "#6b3f24", hairLight: "#b9784a", clip: true, glasses: false, phones: false, skirt: "#2f3a63", beauty: "sec", female: true, tie: null});
-  /* 회사 전속 모델(가상 인물, 남성 설정): 올려 넘긴 머리·짙은 눈썹·네이비 정장 */
-  if (/전속 모델/.test(p.role || "")) Object.assign(l, {shirt: "#1c2540", accent: "#f4f6fb", skin: "#eebf98", style: -1, hair: "#17141a", hairLight: "#6a5a66", glasses: false, phones: false, skirt: null, tie: null, female: false, model: true});
   return l;
 }
 function px(c, x, y, w, h, col) { c.fillStyle = col; c.fillRect(Math.round(x), Math.round(y), w, h); }

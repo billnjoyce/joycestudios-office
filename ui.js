@@ -206,7 +206,7 @@ function render() {
   /* 산출물 본문은 펼칠 때 받는다 */
   if (tab === "staff" && person) el.querySelectorAll("details").forEach((d, k) => { const w = person.works[k]; d.open = !!w.open; d.ontoggle = () => { if (d.open !== !!w.open) { w.open = d.open; if (d.open) render(); } }; });
   list();
-  const face = $("#face"); if (face && person) { const c = face.getContext("2d"); c.imageSmoothingEnabled = false; c.setTransform(2, 0, 0, 2, 0, 0); portrait(c, person.look); }
+  const face = $("#face"); if (face && person) { const c = face.getContext("2d"); c.imageSmoothingEnabled = false; c.setTransform(2, 0, 0, 2, 0, 0); sprite(c, 24, 57, person.look, {t: 1}); }
 }
 function list() {
   const box = $("#list"); if (!box) return;
