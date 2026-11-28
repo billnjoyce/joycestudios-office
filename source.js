@@ -1,7 +1,7 @@
 /* 로그인 판: Google 로그인(탭 단위) → office 문서 구독 → 본문은 열 때 읽기. 오프라인 저장 없음 */
 import {initializeApp} from "./vendor/firebase-app.js";
-import {initializeAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, browserSessionPersistence, browserPopupRedirectResolver, connectAuthEmulator} from "./vendor/firebase-auth.js";
-import {initializeFirestore, memoryLocalCache, collection, doc, getDoc, setDoc, serverTimestamp, onSnapshot, terminate, connectFirestoreEmulator} from "./vendor/firebase-firestore.js";
+import {initializeAuth, GoogleAuthProvider, signInWithPopup, reauthenticateWithPopup, signOut, onAuthStateChanged, browserSessionPersistence, browserPopupRedirectResolver, connectAuthEmulator} from "./vendor/firebase-auth.js";
+import {initializeFirestore, memoryLocalCache, collection, doc, getDoc, addDoc, getDocs, query, orderBy, limit, setDoc, serverTimestamp, onSnapshot, terminate, connectFirestoreEmulator} from "./vendor/firebase-firestore.js";
 import {config} from "./firebase-config.js";
 
 const emulator = location.hostname === "127.0.0.1" || location.hostname === "localhost";
@@ -43,6 +43,13 @@ window.OfficeSync = {saveLights: bits => {
     setDoc(doc(db, "state", "room"), {lights: wanted, moves: room.moves || {}, by: auth.currentUser.uid, at: serverTimestamp(), v: (room.v || 0) + 1})
       .catch(() => { const w = q("#warn"); w.textContent = "⚠ 확인 필요: 조명 설정을 다른 기기에 보내지 못했습니다"; w.hidden = false; }); }, 2000);
 }};
+/* 바로 보내기(시험): inbox 에 글 한 건을 남긴다. 규칙이 허용 계정·로그인 30분 이내·필드 4개만 받는다. 수정·삭제 없음 */
+window.OfficeSync.inbox = {
+  fresh: async () => Date.now() - Date.parse((await auth.currentUser.getIdTokenResult()).authTime) < 29 * 60000,
+  relogin: async () => { await reauthenticateWithPopup(auth.currentUser, new GoogleAuthProvider()); await auth.currentUser.getIdToken(true); },
+  send: text => addDoc(collection(db, "inbox"), {text, to: "cto", uid: auth.currentUser.uid, at: serverTimestamp()}),
+  recent: async () => (await getDocs(query(collection(db, "inbox"), orderBy("at", "desc"), limit(5)))).docs.map(d => ({text: String(d.data().text), at: d.data().at ? d.data().at.toMillis() : 0}))
+};
 function listen() {
   const parts = {};
   if (!started) { gate("자료를 불러오는 중…"); q("#bLogin").hidden = true; }

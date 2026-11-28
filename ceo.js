@@ -32,12 +32,53 @@ const chatRow = c => `<div class="card chat"><div>${chatState(c)}<b>${esc(c.name
 const linkNote = `<p class="note2">「Claude에서 열기」는 채팅 목록(claude.ai/code)을 엽니다. 특정 채팅으로 바로 가지 않으므로 복사한 이름으로 찾아 들어가세요. 이 Mac의 채팅은 Remote Control에 연결된 것만 목록에 보이고 Mac이 켜져 있어야 합니다. 휴대폰에서 Claude 앱으로 바로 열리는지는 확인 필요입니다.</p>`;
 function chatsView() {
   const list = chatList(), sections = [...new Set(list.map(c => c.section))];
-  return sendBox() + usageCard() + `<h3>채팅 (확인 시각 ${esc(stamp(D.presence && D.presence.checked))})</h3>` + linkNote
+  return inboxBox() + sendBox() + usageCard() + `<h3>채팅 (확인 시각 ${esc(stamp(D.presence && D.presence.checked))})</h3>` + linkNote
     + (chatsKnown() ? sections.map(s => { const rows = list.filter(c => c.section === s), n = rows.filter(c => c.need).length;
       return `<details class="sec" data-sec="${esc(s)}" ${openSections.has(s) ? "open" : ""}><summary>${esc(s)} <small>${rows.length}개${n ? " · 답 필요 " + n : ""}</small></summary>${rows.map(chatRow).join("")}</details>`; }).join("") : UNKNOWN)
     + `<p style="color:var(--sub)">섹션은 회사 채팅 주소록 기준, 섹션 안은 제목순입니다. 주소록에 없는 채팅(예약 작업 등)은 나오지 않습니다. 「작업 중」은 최근 10분 활동, 「답 필요」는 앱이 마지막 차례를 막힘(할 일 있음)으로 표시한 경우만입니다. 대화 내용은 싣지 않습니다.</p>`;
 }
 const openSections = new Set();
+/* ---------- CTO 데스크로 바로 보내기(시험): 로그인한 사이트에서만. 확인을 한 번 더 받고 보낸다 ---------- */
+const ib = {text: "", confirm: false, busy: false, stale: false, status: "", recent: null, asked: false};
+const inbox = () => window.OfficeSync && window.OfficeSync.inbox;
+function inboxBox() {
+  const title = "<h3>CTO 데스크로 바로 보내기(시험)</h3>";
+  if (!inbox()) return `<div class="card send">${title}<p class="miss">로그인한 사이트에서만 쓸 수 있습니다. 이 화면에서는 보낼 수 없습니다.</p></div>`;
+  if (!ib.asked) { ib.asked = true; setTimeout(loadInbox); }
+  const buttons = ib.stale ? '<p class="miss">로그인한 지 30분이 지났습니다. 다시 로그인해야 보낼 수 있습니다.</p><button class="gold" data-ib="relogin">다시 로그인</button>'
+    : ib.confirm ? '<p class="miss">위 글을 CTO 데스크로 보냅니다. 보낸 글은 고치거나 지울 수 없습니다.</p><div class="acts"><button class="gold" data-ib="yes">확인, 보냅니다</button><button data-ib="no">취소</button></div>'
+    : `<button class="gold" data-ib="ask" ${ib.busy ? "disabled" : ""}>${ib.busy ? "보내는 중…" : "CTO 데스크로 바로 보내기(시험)"}</button>`;
+  const recent = ib.recent === null ? '<p class="miss">최근 보낸 글: 확인 필요</p>' : ib.recent.length ? ib.recent.map(m => `<div class="row">${esc(m.text)}<small>${esc(stamp(m.at / 1000))}</small></div>`).join("") : "<p>보낸 글 없음</p>";
+  return `<div class="card send">${title}<p class="miss">비밀번호·키·계정 값은 입력하지 마세요. 여기서 보낸 글은 승인으로 처리되지 않습니다(게시·결제·계정·배포·삭제 등은 CTO 채팅에서 다시 확인).</p>`
+    + `<textarea id="cto" maxlength="500" aria-label="CTO 데스크에 보낼 글" placeholder="500자까지" ${ib.confirm || ib.busy ? "readonly" : ""}>${esc(ib.text)}</textarea><small id="ctoN">${ib.text.length}/500</small>${buttons}<p role="status">${esc(ib.status)}</p>`
+    + `<h3>최근 보낸 글 5개</h3>${recent}<button data-ib="reload">다시 불러오기</button></div>`;
+}
+const redrawChat = () => { if (document.activeElement) document.activeElement.blur(); render(); };
+async function loadInbox() {
+  try { ib.recent = await inbox().recent(); }
+  catch (e) { ib.recent = null; if (e && e.code === "permission-denied") ib.stale = !(await inbox().fresh().catch(() => true)); }
+  if (!(document.activeElement && document.activeElement.tagName === "TEXTAREA")) render();
+}
+async function inboxAction(what) {
+  if (!inbox() || ib.busy) return;
+  if (what === "reload") return loadInbox();
+  if (what === "no") { ib.confirm = false; ib.status = "보내지 않았습니다."; return redrawChat(); }
+  if (what === "relogin") {
+    try { await inbox().relogin(); ib.stale = false; ib.status = "다시 로그인했습니다. 글을 확인한 뒤 보내세요."; redrawChat(); return loadInbox(); }
+    catch (e) { ib.status = "로그인하지 못했습니다. 팝업 차단을 확인해 주세요."; return redrawChat(); }
+  }
+  if (!ib.text.trim()) { ib.status = "보낼 글을 입력하세요."; return redrawChat(); }
+  ib.stale = !(await inbox().fresh().catch(() => false));
+  if (ib.stale) { ib.confirm = false; ib.status = ""; return redrawChat(); }
+  if (what === "ask") { ib.confirm = true; ib.status = ""; return redrawChat(); }
+  if (what !== "yes" || !ib.confirm) return;
+  ib.confirm = false; ib.busy = true; ib.status = ""; redrawChat();
+  /* 응답이 없으면 성공으로도 실패로도 말하지 않는다 */
+  const slow = setTimeout(() => { ib.status = "응답이 없어 보냈는지 확인 필요합니다. 다시 보내기 전에 CTO 채팅과 최근 글을 확인하세요."; redrawChat(); }, 15000);
+  try { await inbox().send(ib.text.trim().slice(0, 500)); ib.text = ""; ib.status = "보냈습니다(도착 확인은 채팅에서)"; }
+  catch (e) { ib.status = "보내지 못했습니다" + (e && e.code === "permission-denied" ? " (권한 거부). 다시 로그인한 뒤 시도하세요." : ". 글은 그대로 두었습니다."); }
+  clearTimeout(slow); ib.busy = false; redrawChat(); loadInbox();
+}
 /* 채팅에 보낼 글: 오피스는 보내지 않는다. 글을 복사하고 claude.ai/code 를 연 뒤, CEO 가 그 채팅에 붙여넣어 보낸다 */
 let sendTo = "", sendText = "", sendNote = "";
 function sendBox() {
@@ -123,7 +164,8 @@ async function copyText(text, button) {
 document.addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   const d = b.dataset;
-  if (d.send !== undefined) send();
+  if (d.ib) inboxAction(d.ib);
+  else if (d.send !== undefined) send();
   else if (d.write !== undefined) { sendTo = d.write; sendNote = ""; render(); const m = $("#msg"); if (m) { m.scrollIntoView({block: "center"}); m.focus(); } }
   else if (d.copy !== undefined) copyText(d.copy, b);
   else if (d.copydraft !== undefined) copyText(drafts[d.copydraft] || "", b);
@@ -134,7 +176,7 @@ document.addEventListener("click", e => {
   else if (d.bulk) { drafts.bulk = (D.board.todo || []).filter(x => picked.has(todoKey(x))).map(x => "- " + phrase(x, d.bulk)).join("\n"); editing.add("bulk"); drawTodo(); }
   else if (d.clear !== undefined) { picked.clear(); editing.delete("bulk"); drawTodo(); }
 });
-document.addEventListener("input", e => { if (e.target.id === "msg") { sendText = e.target.value; clearSendNote(); } const k = e.target.dataset && e.target.dataset.draft; if (k !== undefined) drafts[k] = e.target.value; });
+document.addEventListener("input", e => { if (e.target.id === "cto") { ib.text = e.target.value; ib.status = ""; const n = $("#ctoN"); if (n) n.textContent = ib.text.length + "/500"; } if (e.target.id === "msg") { sendText = e.target.value; clearSendNote(); } const k = e.target.dataset && e.target.dataset.draft; if (k !== undefined) drafts[k] = e.target.value; });
 document.addEventListener("change", e => { if (e.target.id === "msgTo") { sendTo = e.target.value; clearSendNote(); return; } const k = e.target.dataset && e.target.dataset.pick; if (k === undefined) return; if (e.target.checked) picked.add(k); else picked.delete(k); editing.delete("bulk"); drawTodo(); });
 /* details 의 펼침 상태는 다시 그려도 유지 */
 document.addEventListener("toggle", e => { const s = e.target.dataset && e.target.dataset.sec; if (s !== undefined) { if (e.target.open) openSections.add(s); else openSections.delete(s); } }, true);
