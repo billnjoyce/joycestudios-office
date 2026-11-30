@@ -121,14 +121,45 @@ function todayView(B) {
     + compareBox(t.compare) + rankBox(t.products)
     + mbox("확인 대기 자료", (t.pending || []).map(x => `<div class="row">${esc(x)}</div>`).join("") || UNKNOWN);
 }
-/* ---------- 사무실 KPI 전광판: 오늘 지표 파일의 값만. 달성률만 「어제 확인분 ÷ 일 목표 ₩30,000」으로 계산해 그렇게 적는다 ---------- */
-const DAY_GOAL = 30000;
+/* ---------- 일 매출 목표 = 매출 기준일이 속한 주의 주간 목표 ÷ 7. 주간 값은 주차표·기준선 파일에서 온다(build.py week_goal) ---------- */
+const GOAL_CHANNELS = ["toss_ad", "toss_iap", "admob", "gumroad", "portone", "appstore"];  /* 목표를 만든 채널(수수료 전). 다른 채널은 분자에 넣지 않는다 */
+const wonText = v => "₩" + Math.round(v).toLocaleString("ko-KR");
+function dayGoal(g, day) {
+  if (!g || !g.weeks || !g.weeks.length || !/^\d{4}-\d\d-\d\d$/.test(day || "")) return null;
+  const w = g.weeks.find(w => w[0] <= day && day <= w[1]);
+  if (w) return {week: w[2], v: w[2] / 7, base: false, note: `${w[0].slice(5)}~${w[1].slice(5)} 주 목표`};
+  if (!g.base || day >= g.weeks[0][0]) return null;
+  const last = new Date(Date.parse(g.weeks[0][0] + "T00:00:00Z") - 86400000).toISOString().slice(5, 10);
+  return {week: g.base, v: g.base / 7, base: true, note: `${last}까지 기준선`};
+}
+function dayProgress(B) {
+  const y = ((B.today || {}).revenue_yesterday || {}), day = (y.confirmed_subtotal || {}).basis_date, goal = dayGoal(B.weekGoal, day);
+  const list = GOAL_CHANNELS.map(id => (y.channels || []).find(c => c.id === id) || {id, name: id});
+  const ok = c => hasValue(c.amount) && c.amount.unit === "KRW" && c.amount.basis_date === day;
+  const used = list.filter(ok), missed = list.filter(c => !ok(c)).map(c => c.name);
+  const sum = used.length ? used.reduce((a, c) => a + c.amount.v, 0) : null;
+  const hold = !used.some(c => c.id === "toss_ad" && c.amount.status !== "stale");  /* 목표의 대부분을 차지하는 토스 광고 값이 없으면 낮은 %로 보이지 않게 */
+  const pct = !goal || sum === null ? "확인 필요" : hold ? "판단 보류" : Math.round(sum / goal.v * 100) + "%";
+  const rate = goal ? `주 +${B.weekGoal.rate}% 목표` : "";
+  const twice = used.some(c => c.id === "portone" && c.amount.v) ? " · 포트원 값은 다른 채널과 중복 확인 필요" : "";
+  const basis = goal ? `주 ${wonText(goal.week)} ÷ 7 · ${goal.note} · ${rate}` : "해당 날짜의 목표 확인 필요";
+  const how = "분자: 목표와 같은 채널(토스 광고·인앱, AdMob, Gumroad, 포트원, App Store) · 수수료 전, 광고는 예상 수익 · 전사 합계 아님" + (missed.length ? " · 미반영: " + missed.join(", ") : "") + (hold ? " · 토스 광고 값 대기(매일 10:00 갱신)라 판단 보류" : "") + twice;
+  return {day, goal, sum, missed, pct, rate, basis, how, hold, twice};
+}
+/* 지표 파일의 「일 매출 목표」 표: 전사 행은 위 계산으로 바꿔 보인다(다른 행은 원문) */
+function goalRows(B) {
+  const p = dayProgress(B);
+  return B.dailyGoal.map(r => !/^전사 일 매출/.test(String(r[0]).replace(/\*/g, "")) ? r
+    : ["전사 일 매출 (목표 채널)", p.sum === null ? "확인 필요" : wonText(p.sum) + (p.missed.length ? " (부분)" : ""), p.goal ? wonText(p.goal.v) : "확인 필요", p.pct, `${p.day || "기준일 확인 필요"} 기준 · ${p.basis} · 목표와 같은 채널 · 수수료 전(광고는 예상)` + (p.missed.length ? ` · 미반영: ${p.missed.join(", ")}` : "") + (p.hold ? " · 토스 광고 값 대기라 판단 보류" : "") + p.twice]);
+}
+/* ---------- 사무실 KPI 전광판: 오늘 지표 파일의 값만. 달성률만 위 일 목표로 계산해 그렇게 적는다 ---------- */
 function kpiTiles(data) {
   const B = (data && data.board) || {}, t = B.today || {}, na = "확인 필요";
   const state = m => !isMetric(m) ? na : [m.basis_date, statusText(m)].filter(Boolean).join(" · ");
   const tile = (k, v, s, tone, r) => ({k, v, s, tone: tone || "flat", r: r || ""});
   const money = (k, m, note) => tile(k, metricText(m), `${note}${state(m)}`, "flat", why(m));
   const missed = ((t.revenue || {}).channels || []).filter(c => !hasValue(c.amount));
+  const g = dayProgress(B);
   const y = (t.revenue_yesterday || {}).confirmed_subtotal, kpi = id => ((t.kpis || []).find(x => x.id === id) || {}).value;
   const core = (t.compare || []).find(c => c.metric === "revenue_core" && c.basis === "day") || {};
   const diff = (k, id) => { const p = (core.periods || []).find(x => x.id === id), n = p && p.change_pct;
@@ -138,7 +169,7 @@ function kpiTiles(data) {
   const blocked = data && !data.empty ? (data.events || []).filter(e => e.kind === "막힘").length : null;
   return [
     money("어제 매출 (확인분)", y, "합계 아님 · "),
-    tile("일 ₩30,000 달성률", hasValue(y) ? Math.round(y.v / DAY_GOAL * 100) + "%" : na, "어제 확인분 ÷ 목표" + (hasValue(y) ? " · 전사 합계 아님" : "")),
+    tile(g.goal ? `일 ${wonText(g.goal.v)} 달성률` : "일 목표 달성률", g.pct, g.goal ? `${g.day.slice(5)} ${g.sum === null ? na : wonText(g.sum) + (g.missed.length ? "(부분)" : "")}${g.hold ? " · 토스 광고 대기" : ""} · ${g.rate}` : g.basis, "flat", `${g.basis} · ${g.how}`),
     tile("오늘 매출 (확인분·진행 중)", metricText((t.revenue || {}).confirmed_subtotal), `${missed.length ? `미반영 ${missed.length}개 채널 · ` : ""}${state((t.revenue || {}).confirmed_subtotal)}`, "flat",
       [why((t.revenue || {}).confirmed_subtotal), missed.length ? "미반영: " + missed.map(c => c.name + (why(c.amount) ? "(" + why(c.amount) + ")" : "")).join(", ") : ""].filter(Boolean).join(" · ")),
     tile("토스 DAU 어제 / 오늘", `${metricText(kpi("toss_dau"))} / ${metricText(kpi("toss_dau_today"))}`, "앱 합 · " + state(kpi("toss_dau")), "flat", [why(kpi("toss_dau")), why(kpi("toss_dau_today"))].filter(Boolean).join(" · ")),
