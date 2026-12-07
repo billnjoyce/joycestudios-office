@@ -109,12 +109,64 @@ function channelKpiBox(t) {
   return mbox("채널별 KPI", `<div class="chips">${cols.map(c => `<button data-chan="${esc(c.id)}" class="${c.id === chanKpi ? "on" : ""}">${esc(c.name)}</button>`).join("")}</div><p>어제 ${esc(days.yesterday || "확인 필요")} · 오늘 ${esc(days.today || "확인 필요")}(진행 중)</p>`
     + (shown.length ? two("채널", shown.map(line)) : UNKNOWN) + (hidden.length ? `<p style="color:var(--sub)">해당 없음(—): ${hidden.map(r => esc(r.name)).join(", ")}</p>` : ""));
 }
+/* Gumroad 상품별 KPI(gumroad_products): 기간·정렬을 고르면 상품마다 6개 값. 파일 값 그대로이고 합계·전환율은 계산하지 않는다. 확인 필요는 0이 아니며 정렬에서 맨 뒤 */
+let gumWin = "d28", gumSort = "sales_count";
+const GUM = [["views", "노출(조회)"], ["sales_count", "판매(유료)"], ["free_downloads", "무료 받기"], ["sales_amount", "판매액"], ["net_amount", "수수료 뺀 금액"], ["refunds", "환불"]];
+const GUM_SORTS = [["sales_count", "판매순"], ["views", "노출순"], ["free_downloads", "무료 받기순"], ["sales_amount", "판매액순"]];
+const GUM_WINS = [["d7", "최근 7일"], ["d28", "최근 28일"], ["all", "전체 기간"]];
+function gumroadBox(t) {
+  const title = "Gumroad 상품별 KPI", g = t.gumroad_products, rows = (g && Array.isArray(g.rows) ? g.rows : []).filter(r => r && typeof r === "object");
+  if (!rows.length) return mbox(title, `<p class="miss">확인 필요: 지표 파일에 Gumroad 상품별 값이 없습니다.${g && g.note ? " " + esc(g.note) : ""}</p>`);
+  const at = (r, k) => ((r.metrics || {})[k] || {})[gumWin], num = (r, k) => { const m = at(r, k); return hasValue(m) && typeof m.v === "number" ? m.v : -Infinity; };
+  /* 동률이면 판매 → 무료 받기 → 노출 순 */
+  const order = [gumSort, "sales_count", "free_downloads", "views"];
+  const list = [...rows].sort((a, b) => { for (const k of order) { const x = num(a, k), y = num(b, k); if (x !== y) return y > x ? 1 : -1; } return String(a.name).localeCompare(String(b.name)); });
+  const uniq = k => [...new Set(rows.map(r => (at(r, k) || {}).reason).filter(Boolean))];
+  const basis = k => [...new Set(rows.map(r => (at(r, k) || {}).basis_date).filter(Boolean))].join(", ") || "확인 필요";
+  const cell = (r, [k, label]) => { const m = at(r, k), known = hasValue(m), st = isMetric(m) ? statusText(m) : "";
+    return `<span class="${k === gumSort ? "on" : ""}"><small>${label}</small><b>${esc(metricText(m))}</b>${known && m.status === "measured" ? "" : `<small class="warn">${esc([known ? st : "", !known || m.status === "stale" ? why(m) : ""].filter(Boolean).join(" · "))}</small>`}</span>`; };
+  let place = 0, last = null;
+  const cards = list.map((r, i) => { const v = num(r, gumSort); if (v !== last) { place = i + 1; last = v; }
+    return `<div class="gum"><p>${v > 0 ? place + "." : "—"} <b>${esc(r.name || "확인 필요")}</b></p><div class="gk">${GUM.map(x => cell(r, x)).join("")}</div></div>`; });
+  const sortName = GUM_SORTS.find(x => x[0] === gumSort)[1], some = list.filter(r => num(r, gumSort) > 0).length, unknown = list.filter(r => num(r, gumSort) === -Infinity).length;
+  const chip = (attr, [v, label], on) => `<button data-${attr}="${v}" class="${v === on ? "on" : ""}">${label}</button>`;
+  const asOf = String(g.as_of || ""), sec = "gum-more", rate = (uniq("sales_amount").join().match(/USD는 \$1=₩[\d,]+ 가정/) || [])[0];
+  return mbox(title, `<p>조회 시각 ${esc(asOf ? asOf.slice(0, 19).replace("T", " ") : "확인 필요")}</p>` + (asOf && asOf.slice(0, 10) !== kstNow().day ? '<p class="miss">⚠ 오늘 자료가 아닙니다</p>' : "")
+    + `<small>${esc(g.note || "")}</small><div class="chips">${GUM_WINS.map(x => chip("gwin", x, gumWin)).join("")}</div><div class="chips">${GUM_SORTS.map(x => chip("gsort", x, gumSort)).join("")}</div>`
+    + `<p>노출 기준 ${esc(basis("views"))} (계정 시간대)<br>판매·금액 기준 ${esc(basis("sales_count"))} (UTC)</p>`
+    + `<p class="miss">노출 수는 Gumroad 상품 페이지 조회수입니다. ${esc(sortName)}: 값이 1 이상인 상품 ${some}개 / 전체 ${rows.length}개${unknown ? ` · 확인 필요 ${unknown}개(맨 뒤)` : ""}. 번호 없는(—) 상품은 값이 0이거나 확인 필요이며, 동률은 판매 → 무료 받기 → 노출 순입니다.</p>`
+    + cards.slice(0, 10).join("") + (cards.length > 10 ? `<details data-sec="${sec}" ${openSections.has(sec) ? "open" : ""}><summary>${cards.length - 10}개 더 보기</summary>${cards.slice(10).join("")}</details>` : "")
+    + `<details data-sec="gum-why" ${openSections.has("gum-why") ? "open" : ""}><summary>값의 기준·가정</summary>${GUM.map(([k, label]) => `<p><b>${label}</b><small>${esc(uniq(k).join(" / ") || "확인 필요")}</small></p>`).join("")}</details>`
+    + (rate ? `<p class="miss">금액 가정: ${esc(rate)}. 수수료 뺀 금액은 세금·지급 환율 전 값입니다.</p>` : ""));
+}
+/* 오늘 실시간 결제(잠정): presence.live(서버 결제 검증 원장 합계). 다른 매출 타일과 더하지 않는다. 확인 필요는 0이 아니다 */
+/* JSApps sales 통계(앱 자체 기록)는 참고 줄로 따로 보인다: 시험 여부 구분 불가라 위 합계에 넣지 않고, 못 읽으면 「확인 필요」(0 아님) */
+function refLine(R) {
+  if (!R) return "";
+  if (R.status !== "ok") return `<p class="miss">참고 · 앱 자체 기록(JSApps sales): 확인 필요 — ${esc(R.reason || "조회 실패")}</p>`;
+  const money = R.amount === null || R.amount === undefined ? `금액 확인 필요${R.unparsed ? "(가격 해석 불가 " + esc(String(R.unparsed)) + "건)" : ""}` : "₩" + Number(R.amount).toLocaleString() + " (추정)";
+  return `<p><b>참고 · 앱 자체 기록(JSApps sales) ${esc(String(R.count))}건 · ${esc(money)}</b><small> 시험 여부 구분 불가 · 위 합계에 넣지 않음</small></p>`
+    + (R.trial ? `<p><small>체험 시작 ${esc(String(R.trial))}건(결제 아님, 건수·금액에서 뺌)</small></p>` : "")
+    + (R.rows || []).map(r => `<div class="row">${esc(r.app)} · ${esc(String(r.count))}건${r.in_total ? "" : r.ledger_count === null || r.ledger_count === undefined ? " · 서버 원장 대조 확인 필요" : ` · 서버 원장 ${esc(String(r.ledger_count))}건과 ${r.count === r.ledger_count ? "일치" : "다름(확인 필요)"} · 합계 제외(이중 집계 방지)`}</div>`).join("")
+    + `<small>${esc(R.note || "")}</small>`;
+}
+function livePayBox(L, now) {
+  const title = "오늘 실시간 결제(잠정)", at = L && L.checked_at ? String(L.checked_at).slice(5, 16).replace("T", " ") : "";
+  const old = L && L.status === "ok" && !((now || Date.now()) - Date.parse(L.checked_at) <= 15 * 60000 && L.day === new Date((now || Date.now()) + 9 * 3600000).toISOString().slice(0, 10));
+  if (!L || L.status !== "ok" || old) return mbox(title, `<p class="miss">확인 필요: ${esc(old ? "조회가 15분 넘게 갱신되지 않음" : L && L.reason || "실시간 결제 값이 아직 없습니다")}${at ? " · 마지막 조회 " + esc(at) : ""}</p>` + (old ? "" : refLine(L && L.reference)));
+  const money = L.amount === null || L.amount === undefined ? "금액 확인 필요" : "₩" + Number(L.amount).toLocaleString() + " (추정)";
+  return mbox(title, `<p><b>${esc(String(L.count))}건 · ${esc(money)}</b><small> 서버에 기록된 운영 결제 · 조회 ${esc(at)}</small></p>`
+    + (L.unverified ? `<p class="miss">시험 여부 미확인 ${esc(String(L.unverified))}건(위 합계에서 뺌)</p>` : "")
+    + (L.rows || []).map(r => `<div class="row">${esc(r.app)} · ${esc(r.platform)} · ${esc(r.product)} · ${esc(String(r.count))}건 · 마지막 ${esc(r.last_at)}</div>`).join("")
+    + refLine(L.reference)
+    + `<small>${esc(L.scope || "")} · ${esc(L.note || "")}</small>`);
+}
 function todayView(B) {
-  const t = B.today;
-  if (!t) return mbox("오늘 매출·지출·KPI·상품별", `<p class="miss">확인 필요: 오늘 지표 파일(today/v1)이 아직 없거나 읽지 못했습니다.</p>`);
+  const t = B.today, live = livePayBox(typeof D !== "undefined" && D && D.presence && D.presence.live);
+  if (!t) return live + mbox("오늘 매출·지출·KPI·상품별", `<p class="miss">확인 필요: 오늘 지표 파일(today/v1)이 아직 없거나 읽지 못했습니다.</p>`);
   const e = t.expense || {};
-  return `<div class="box"><h3>오늘 지표</h3><p>자료 날짜 ${esc(t.date || "확인 필요")} · 만든 시각 ${esc(t.asOf || "확인 필요")}</p>${t.date && t.date !== kstNow().day ? '<p class="miss">⚠ 오늘 자료가 아닙니다</p>' : ""}<small>${esc(t.note || "")}</small></div>`
-    + channelKpiBox(t) + channelBox(t) + productRevenueBox(t)
+  return live + `<div class="box"><h3>오늘 지표</h3><p>자료 날짜 ${esc(t.date || "확인 필요")} · 만든 시각 ${esc(t.asOf || "확인 필요")}</p>${t.date && t.date !== kstNow().day ? '<p class="miss">⚠ 오늘 자료가 아닙니다</p>' : ""}<small>${esc(t.note || "")}</small></div>`
+    + channelKpiBox(t) + channelBox(t) + productRevenueBox(t) + gumroadBox(t)
     + mbox("핵심 KPI", mtable((t.kpis || []).map(k => mrow(k.name, k.value))))
     + mbox("지출", mtable([["오늘", e.today], ["어제", e.yesterday], ["이번 달 누계", e.month_to_date], ["도구 예산 사용", e.tool_budget_pct]].map(([n, m]) => mrow(n, m)))
       + `<details><summary>항목 ${(e.items || []).length}개</summary>${mtable((e.items || []).map(x => mrow(x.name, x.amount)))}</details><small>${esc(e.compare_note || "")}</small>`)
