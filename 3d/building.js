@@ -1,4 +1,4 @@
-// Joyce Studios 3D 사옥 — 건물 외관·뼈대 (강지호, 2026-12-28 20:20)
+// Joyce Studios 3D 사옥 — 건물 외관·뼈대 (강지호, 2026-12-28 20:20 / 2차 외관 고도화·층별 조명 한지우, 2026-12-28 21:xx)
 // 시안: 13-디자인부/work/product-designer/2026-12-28-3D-사옥-오피스-시안-1차.md §1-1(A~F)·§2-1·§4·§6
 // 만드는 것: 층 슬래브·층 띠·기둥·코어(엘리베이터 2·계단)·유리 커튼월·흰 세로 핀·2층 나무 루버·
 //            본부 색 조명 띠·천장 발광(밤)·10층 테라스 난간·나무 천장·옥상·코어 탑·옥상 간판·정문·외부 원통 유리 엘리베이터.
@@ -49,6 +49,13 @@ class Stack {
     this.mesh = mesh; this.total = n;
     return mesh;
   }
+  // 층 하나의 인스턴스 색에 배율 m 을 곱한다(원래 색 기준, 누적 안 됨). 조명 켜기/끄기용.
+  scaleFloor(floor, m, min = 0) {
+    if (!this.mesh || !this.mesh.instanceColor) return;
+    const k = Math.max(min, m);
+    this.items.forEach((it, i) => { if (it.floor === floor) this.mesh.setColorAt(i, _c.set(it.color || '#ffffff').multiplyScalar(k)); });
+    this.mesh.instanceColor.needsUpdate = true;
+  }
   // 층 ≤ k 만 보이기. k == null → 전부.
   show(k) { if (this.mesh) this.mesh.count = k == null ? this.total : this.cum[Math.max(0, Math.min(12, k))]; }
 }
@@ -57,11 +64,12 @@ const unitBox = new THREE.BoxGeometry(1, 1, 1);
 
 // 인스턴스 색이 발광에도 곱해지게(천장 불빛 층마다·칸마다 조금씩 다르게)
 function emissiveFollowsInstanceColor(m) {
+  // 인스턴스 색: 발광엔 그대로 곱하고, 바탕색엔 약하게(0.3~1) 곱한다 → setFloorLight(n,0) 이면 천장이 어두워지되 새까맣지는 않다.
   m.onBeforeCompile = (sh) => {
-    sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>',
-      '#include <emissivemap_fragment>\n#ifdef USE_INSTANCING_COLOR\n\ttotalEmissiveRadiance *= vColor;\n#endif');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', '#ifdef USE_COLOR\n\tdiffuseColor.rgb *= 0.3 + 0.7 * min(vColor, vec3(1.0));\n#endif').replace('#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\n#ifdef USE_COLOR\n\ttotalEmissiveRadiance *= vColor;\n#endif');
   };
-  m.customProgramCacheKey = () => 'emis-inst-color';
+  m.customProgramCacheKey = () => 'emis-inst-color-3'; // 조각 셰이더에는 USE_INSTANCING_COLOR 가 아니라 USE_COLOR 가 정의됨(r160)
   return m;
 }
 
@@ -73,6 +81,53 @@ function gradientTex() {
   g.fillStyle = gr; g.fillRect(0, 0, 4, 128);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
+
+// ── 코드 생성 PBR 맵(2차, 한지우 2026-12-28 21:xx): 석재 결·금속 브러시 노멀+거칠기. 256px 한 번만 만들고 공유
+//    (clone 은 같은 Source 를 써서 GPU 업로드도 한 번). 외부 파일 없음.
+let _pbr = null;
+function pbrMaps() {
+  if (_pbr) return _pbr;
+  const S = 256;
+  let seed = 20261228; const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  // 이어 붙여도 끊기지 않는 값 노이즈
+  const vnoise = (f) => {
+    const g = new Float32Array(f * f).map(() => rnd());
+    return (x, y) => {
+      const fx = x * f / S, fy = y * f / S, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
+      const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty), X0 = x0 % f, X1 = (x0 + 1) % f, Y0 = y0 % f, Y1 = (y0 + 1) % f;
+      const a = g[Y0 * f + X0], b = g[Y0 * f + X1], c = g[Y1 * f + X0], d = g[Y1 * f + X1];
+      return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+    };
+  };
+  const oct = [4, 8, 16, 32, 64].map(vnoise), warp = vnoise(4);
+  const hs = new Float32Array(S * S), hb = new Float32Array(S * S);
+  const streak = Float32Array.from({ length: S }, () => rnd()), streak2 = vnoise(16);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    let f = 0, amp = 0.5; for (const n of oct) { f += n(x, y) * amp; amp *= 0.5; }
+    const v = Math.abs(Math.sin(((x + y * 0.35) / S + warp(x, y) * 0.9) * Math.PI * 6)); // 석재 결(옅은 줄무늬)
+    hs[y * S + x] = f * 0.8 + Math.pow(1 - v, 18) * 0.35;
+    hb[y * S + x] = streak[x] * 0.6 + streak2(x, y) * 0.25 + rnd() * 0.15;           // 세로 결(브러시)
+  }
+  const make = (h, k, rBase, rAmp) => {
+    const cn = document.createElement('canvas'), cr = document.createElement('canvas'); cn.width = cn.height = cr.width = cr.height = S;
+    const gn = cn.getContext('2d'), gr = cr.getContext('2d'), dn = gn.createImageData(S, S), dr = gr.createImageData(S, S);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const i = y * S + x, l = h[y * S + (x + S - 1) % S], r = h[y * S + (x + 1) % S], u = h[((y + S - 1) % S) * S + x], d = h[((y + 1) % S) * S + x];
+      let nx = (l - r) * k, ny = (d - u) * k, nz = 1; const len = Math.hypot(nx, ny, nz); nx /= len; ny /= len; nz /= len;
+      dn.data.set([(nx * 0.5 + 0.5) * 255, (ny * 0.5 + 0.5) * 255, (nz * 0.5 + 0.5) * 255, 255], i * 4);
+      const rv = Math.max(0, Math.min(255, (rBase + (h[i] - 0.5) * rAmp) * 255));
+      dr.data.set([rv, rv, rv, 255], i * 4);
+    }
+    gn.putImageData(dn, 0, 0); gr.putImageData(dr, 0, 0);
+    const tn = new THREE.CanvasTexture(cn), tr = new THREE.CanvasTexture(cr);
+    for (const t of [tn, tr]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; t.colorSpace = THREE.NoColorSpace; }
+    return { n: tn, r: tr };
+  };
+  _pbr = { stone: make(hs, 6, 0.95, 0.5), brush: make(hb, 3, 0.9, 0.45) };
+  return _pbr;
+}
+// 같은 그림·다른 반복 횟수
+function rep(t, x, y) { const c = t.clone(); c.repeat.set(x, y); c.needsUpdate = true; return c; }
 
 // 옥상 채널 글자 간판: 낮에는 흰 글자 + 짙은 테두리(하늘 앞에서도 읽힘), 밤에는 글자만 발광.
 function signPlane(text, w, h) {
@@ -103,13 +158,21 @@ export function buildBuilding(scene) {
   const lv10 = new THREE.Group(); lv10.name = 'level10-outdoor'; group.add(lv10);
 
   // ── 재질 (건물 전용. 공용 MAT.glass 는 floors 가 쓰므로 밤 투명도 조절용으로 따로 만든다)
-  const glassM = mat('bld.glass', { color: '#9FC3D6', roughness: 0.04, metalness: 0.25, transparent: true, opacity: 0.35, depthWrite: false, envMapIntensity: 1.4 });
-  const railM = mat('bld.rail', { color: '#CFE3EE', roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.25, depthWrite: false });
-  const slabM = mat('bld.slab', { color: '#ECE8E1', roughness: 0.55 });
-  const stoneM = mat('bld.stone', { color: '#E4DED3', roughness: 0.42, metalness: 0.02 }); // 석재 코어·기둥
-  const darkM = mat('bld.dark', { color: '#2B2E33', roughness: 0.42, metalness: 0.55 });   // 층 띠·프레임
-  const finM = mat('bld.fin', { color: '#FFFFFF', roughness: 0.38, metalness: 0.1 });      // 핀·멀리언·루버(인스턴스 색)
-  const doorM = mat('bld.door', { color: '#FFFFFF', roughness: 0.28, metalness: 0.85 });
+  // 2차(21:xx): 유리는 MeshPhysicalMaterial — transmission 없이 금속성·거칠기·환경 반사(env.js 의 scene.environment)로
+  // 낮에는 하늘이 비치고(프레넬로 비스듬할수록 더), 밤에는 투명도·반사를 낮춰 실내 불빛이 비친다.
+  // 유리는 두께 0.05 상자라 안쪽 면이 따로 있다 → 실내에서도 보인다(DoubleSide 불필요, 반투명 이중 혼합 방지).
+  const P = pbrMaps();
+  const glassM = new THREE.MeshPhysicalMaterial({ color: '#86A9BF', roughness: 0.05, metalness: 0.6, envMapIntensity: 2.0, transparent: true, opacity: 0.55, depthWrite: false, ior: 1.52, specularIntensity: 1, clearcoat: low ? 0 : 0.5, clearcoatRoughness: 0.04 });
+  glassM.name = 'bld.glass';
+  const railM = new THREE.MeshPhysicalMaterial({ color: '#CFE3EE', roughness: 0.04, metalness: 0.35, envMapIntensity: 1.4, transparent: true, opacity: 0.3, depthWrite: false });
+  const slabM = mat('bld.slab', { color: '#ECE8E1', roughness: 0.6, normalMap: rep(P.stone.n, 6, 1), normalScale: new THREE.Vector2(0.25, 0.25) });
+  // 석재 코어·기둥: 결 노멀 + 거칠기 변화(살짝 광택)
+  const stoneM = mat('bld.stone', { color: '#E4DED3', roughness: 0.5, metalness: 0.0, normalMap: rep(P.stone.n, 2, 2), normalScale: new THREE.Vector2(0.4, 0.4), roughnessMap: rep(P.stone.r, 2, 2), envMapIntensity: 0.9 });
+  // 층 띠·프레임: 짙은 회색 금속 브러시
+  const darkM = mat('bld.dark', { color: '#2B2E33', roughness: 0.4, metalness: 0.75, normalMap: rep(P.brush.n, 6, 1), normalScale: new THREE.Vector2(0.3, 0.3), roughnessMap: rep(P.brush.r, 6, 1), envMapIntensity: 1.1 });
+  // 핀·멀리언·루버(인스턴스 색): 흰 도장 알루미늄 — 세로 브러시 결, 낮은 금속성
+  const finM = mat('bld.fin', { color: '#FFFFFF', roughness: 0.42, metalness: 0.3, normalMap: rep(P.brush.n, 1, 4), normalScale: new THREE.Vector2(0.35, 0.35), roughnessMap: rep(P.brush.r, 1, 4), envMapIntensity: 1.0 });
+  const doorM = mat('bld.door', { color: '#FFFFFF', roughness: 0.28, metalness: 0.9, normalMap: rep(P.brush.n, 1, 2), normalScale: new THREE.Vector2(0.25, 0.25), roughnessMap: rep(P.brush.r, 1, 2) });
   const ceilM = emissiveFollowsInstanceColor(new THREE.MeshStandardMaterial({ color: '#F4F1EA', roughness: 0.9, emissive: '#FFE9C7', emissiveIntensity: 0 }));
   const bandM = new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: true }); // 본부 색 조명 띠(인스턴스 색)
   const woodCeilM = new THREE.MeshStandardMaterial({ color: '#B98B5E', roughness: 0.55, emissive: '#FFD9A8', emissiveIntensity: 0 });
@@ -127,6 +190,10 @@ export function buildBuilding(scene) {
   const finsS = new Stack(unitBox, finM, { color: true });
   const ceil = new Stack(unitBox, ceilM, { shadow: false, color: true });
   const lightBand = new Stack(unitBox, bandM, { shadow: false, receive: false, color: true });
+  // 층 띠 아래 간접광 라인(외관, 따뜻한 흰빛). 낮엔 옅은 선, 밤엔 발광.
+  const coveM = new THREE.MeshBasicMaterial({ color: '#FFE6C4' });
+  const cove = new Stack(unitBox, coveM, { shadow: false, receive: false });
+  const downM = new THREE.MeshBasicMaterial({ color: '#FFF1DC' }); // 매입 다운라이트 원판
   // 밤 창 불빛: 유리 0.35m 안쪽에 칸(약 3m)마다 따뜻한 빛 막(가산 혼합, 위가 밝은 그라데이션). 일부 칸은 꺼짐.
   const glowM = new THREE.MeshBasicMaterial({ map: gradientTex(), color: '#ffffff', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
   const glow = new Stack(unitBox, glowM, { shadow: false, receive: false, color: true });
@@ -147,6 +214,13 @@ export function buildBuilding(scene) {
     bands.add(n, 0, by, -HZ - o / 2, W + o * 2, bh, o);
     bands.add(n, HX + o / 2, by, 0, o, bh, D);
     bands.add(n, -HX - o / 2, by, 0, o, bh, D);
+    if (n >= 2) { // 층 띠 바로 아래 간접광 라인(띠 바깥 면에 붙은 가는 선)
+      const cy2 = by - bh / 2 - 0.015, ct = 0.03, co = o + 0.012;
+      cove.add(n, 0, cy2, HZ + co, W, ct, 0.02);
+      cove.add(n, 0, cy2, -HZ - co, W, ct, 0.02);
+      cove.add(n, HX + co, cy2, 0, 0.02, ct, D);
+      cove.add(n, -HX - co, cy2, 0, 0.02, ct, D);
+    }
 
     // 기둥 0.6×0.6 (x −8,0,+8 / z −2,+4). 10층은 z +4 줄이 실내 끝선이라 그대로 둔다.
     for (const x of [-8, 0, 8]) for (const z of [-2, 4]) cols.add(n, x, yIn + hIn / 2, z, 0.6, hIn, 0.6);
@@ -308,9 +382,41 @@ export function buildBuilding(scene) {
     if (!low) {
       const eq = new THREE.InstancedMesh(unitBox, MAT.steel, 4);
       [[-8, -4], [-6, -4], [6, -4], [8, -4]].forEach(([x, z], i) => { _m.compose(_p.set(x, TOP + rt + 0.6, z), _q.identity(), _s.set(1.5, 1.2, 1.5)); eq.setMatrixAt(i, _m); });
-      eq.castShadow = true; eq.frustumCulled = false; roof.add(eq);
+      eq.castShadow = true; eq.receiveShadow = true; eq.frustumCulled = false; roof.add(eq);
+    }
+    // 2차 디테일 ─ 파라펫 위 금속 난간(손잡이 + 기둥 1.5m 간격) 1개 InstancedMesh
+    {
+      const hy = TOP + rt + ph + 0.35, items = [];
+      items.push([0, hy, rz1 - 0.05, W + 0.2, 0.05, 0.05], [0, hy, rz0 + 0.05, W + 0.2, 0.05, 0.05], [HX + 0.05, hy, rc, 0.05, 0.05, rd], [-HX - 0.05, hy, rc, 0.05, 0.05, rd]);
+      const pst = low ? 4.5 : 1.5;
+      for (let x = -HX; x <= HX + 1e-6; x += pst) { items.push([x, hy - 0.17, rz1 - 0.05, 0.04, 0.34, 0.04]); if (Math.abs(x) > 3.2) items.push([x, hy - 0.17, rz0 + 0.05, 0.04, 0.34, 0.04]); }
+      for (let z = rz0 + pst; z < rz1 - 0.1; z += pst) { items.push([HX + 0.05, hy - 0.17, z, 0.04, 0.34, 0.04]); items.push([-HX - 0.05, hy - 0.17, z, 0.04, 0.34, 0.04]); }
+      const hr = new THREE.InstancedMesh(unitBox, MAT.steel, items.length);
+      items.forEach(([x, y, z, sx, sy, sz], i) => { _m.compose(_p.set(x, y, z), _q.identity(), _s.set(sx, sy, sz)); hr.setMatrixAt(i, _m); });
+      hr.frustumCulled = false; hr.castShadow = false; hr.receiveShadow = false; roof.add(hr);
+    }
+    // 설비 디테일(고사양): 실외기 위 팬 원판 4 + 배관 2줄 + 물탱크 + 코어 탑 위 루버 띠
+    if (!low) {
+      const fanG = new THREE.CylinderGeometry(0.55, 0.55, 0.06, 20);
+      const fan = new THREE.InstancedMesh(fanG, darkM, 4);
+      [[-8, -4], [-6, -4], [6, -4], [8, -4]].forEach(([x, z], i) => { _m.compose(_p.set(x, TOP + rt + 1.23, z), _q.identity(), _s.set(1, 1, 1)); fan.setMatrixAt(i, _m); });
+      fan.frustumCulled = false; roof.add(fan);
+      const pipeG = new THREE.CylinderGeometry(0.09, 0.09, 1, 10); pipeG.rotateZ(Math.PI / 2);
+      const pipe = new THREE.InstancedMesh(pipeG, MAT.steel, 4);
+      [[-7, -5.1, 4.2], [7, -5.1, 4.2], [-7, -2.9, 4.2], [7, -2.9, 4.2]].forEach(([x, z, l], i) => { _m.compose(_p.set(x, TOP + rt + 0.25, z), _q.identity(), _s.set(l, 1, 1)); pipe.setMatrixAt(i, _m); });
+      pipe.frustumCulled = false; pipe.castShadow = true; roof.add(pipe);
+      const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.0, 1.8, 24), MAT.steel);
+      tank.position.set(-9.5, TOP + rt + 0.9, 0.5); tank.castShadow = true; tank.receiveShadow = true; roof.add(tank);
+      const lv = new THREE.InstancedMesh(unitBox, finM, 9);
+      for (let i = 0; i < 9; i++) { _m.compose(_p.set(-2.4 + i * 0.6, TOP + rt + 1.6, -3 + 0.03), _q.identity(), _s.set(0.06, 1.0, 0.08)); lv.setMatrixAt(i, _m); }
+      lv.frustumCulled = false; roof.add(lv);
     }
   }
+  // 항공 장애등(코어 탑 위, 밤에 빨갛게 깜빡임)
+  const aviM = new THREE.MeshBasicMaterial({ color: '#5a1010' });
+  const avi = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), aviM);
+  avi.position.set(2.7, TOP + 0.45 + 2.9, -7.7); roof.add(avi);
+  const aviPole = new THREE.Mesh(unitBox, darkM); aviPole.scale.set(0.05, 0.3, 0.05); aviPole.position.set(2.7, TOP + 0.45 + 2.72, -7.7); roof.add(aviPole);
 
   // E: 옥상 간판 「Joyce Studios」 높이 1.6, 폭 약 14 — 낮 흰 글자, 밤 따뜻한 흰빛 발광
   const sign = signPlane('Joyce Studios', 14, 1.6);
@@ -323,6 +429,13 @@ export function buildBuilding(scene) {
     _m.compose(_p.set(0, TOP + 0.45 + 2.62, ROOF_SOUTH - 0.42), _q.identity(), _s.set(14.2, 0.06, 0.06)); sp.setMatrixAt(4, _m);
     sp.frustumCulled = false; roof.add(sp);
   }
+  // 간판 광원: 아래 바 앞쪽 가는 발광 띠(위로 쏘는 조명 느낌) + 글자 뒤 은은한 후광 판(가산 혼합)
+  const signLitM = new THREE.MeshBasicMaterial({ color: '#FFE9C7' });
+  const signLit = new THREE.Mesh(unitBox, signLitM); signLit.scale.set(13.8, 0.03, 0.05);
+  signLit.position.set(0, TOP + 0.45 + 1.03, ROOF_SOUTH - 0.33); roof.add(signLit);
+  const haloM = new THREE.MeshBasicMaterial({ map: gradientTex(), color: '#FFD9A8', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+  const halo = new THREE.Mesh(new THREE.PlaneGeometry(14.6, 2.2), haloM); halo.rotation.z = Math.PI; // 그라데이션 아래가 밝게
+  halo.position.set(0, TOP + 0.45 + 1.9, ROOF_SOUTH - 0.36); halo.visible = false; roof.add(halo);
 
   // ── 정문(북쪽, 코어 동쪽 x +5.5~+9.5) + 차양 + 작은 간판
   const entry = new THREE.Group(); entry.name = 'entrance'; group.add(entry);
@@ -340,6 +453,23 @@ export function buildBuilding(scene) {
     entry.userData.sign = small;
     // 앞마당 돌 포장 (정문 앞)
     const pave = new THREE.Mesh(unitBox, stoneM); pave.scale.set(7, 0.06, 3.5); pave.position.set(ex, 0.03, ez - 1.75); pave.receiveShadow = true; entry.add(pave);
+    // 2차: 캐노피 아래 매입 다운라이트 3 + 캐노피 앞 테두리 발광선 + 간판 뒤 후광
+    const dl = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.16, 0.03, 16), downM, 3);
+    [-1.5, 0, 1.5].forEach((dx, i) => { _m.compose(_p.set(ex + dx, 3.465, ez - 1.2), _q.identity(), _s.set(1, 1, 1)); dl.setMatrixAt(i, _m); });
+    dl.frustumCulled = false; entry.add(dl);
+    const edge = new THREE.Mesh(unitBox, coveM); edge.scale.set(5, 0.03, 0.02); edge.position.set(ex, 3.48, ez - 2.41); entry.add(edge);
+    // 정문 조명: 아래로 비추는 스폿 1개(고사양, 그림자 없음, 밤에만)
+    if (!low) {
+      const spot = new THREE.SpotLight('#FFD9A8', 0, 9, Math.PI / 3.2, 0.6, 1.6);
+      spot.position.set(ex, 3.4, ez - 1.2); spot.target.position.set(ex, 0, ez - 1.6); spot.castShadow = false;
+      entry.add(spot, spot.target); entry.userData.spot = spot;
+    }
+  }
+  // 1층 남쪽 처마(2층 바닥 아랫면) 다운라이트 줄 — 카페 테라스 조명
+  {
+    const n = low ? 5 : 9, dl = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.14, 0.14, 0.03, 14), downM, n);
+    for (let i = 0; i < n; i++) { _m.compose(_p.set(-HX + (i + 0.5) * (W / n), floorY(2) - 0.012, (HZ + PODIUM_SOUTH) / 2), _q.identity(), _s.set(1, 1, 1)); dl.setMatrixAt(i, _m); }
+    dl.frustumCulled = false; group.add(dl);
   }
   // 1층 남쪽 처마 아래 테라스 바닥(돌)
   {
@@ -350,8 +480,11 @@ export function buildBuilding(scene) {
   const lift = new THREE.Group(); lift.name = 'glassLift'; group.add(lift);
   const seg = low ? 20 : 40;
   const shaftH = TOP + 1.6;
+  // 2차: 원통 유리통도 물리 재질 — 곡면이라 하늘·도시가 휘어 비친다(프레넬). 안쪽에서도 보이게 양면.
+  const liftGlassM = new THREE.MeshPhysicalMaterial({ color: '#AFCFE0', roughness: 0.03, metalness: 0.45, envMapIntensity: 1.9, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide, clearcoat: low ? 0 : 0.6, clearcoatRoughness: 0.03 });
+  const cabGlassM = new THREE.MeshPhysicalMaterial({ color: '#E7F2F7', roughness: 0.04, metalness: 0.3, envMapIntensity: 1.5, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide });
   const shaftGeo = new THREE.CylinderGeometry(LIFT.r, LIFT.r, 1, seg, 1, true); shaftGeo.translate(0, 0.5, 0);
-  const shaft = new THREE.Mesh(shaftGeo, mat('bld.liftGlass', { color: '#BFDCEB', roughness: 0.03, metalness: 0.3, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 1.5 }));
+  const shaft = new THREE.Mesh(shaftGeo, liftGlassM);
   shaft.position.set(LIFT.x, 0, LIFT.z); shaft.scale.y = shaftH; shaft.renderOrder = 2; lift.add(shaft);
   const capTop = new THREE.Mesh(new THREE.CylinderGeometry(LIFT.r + 0.12, LIFT.r + 0.12, 0.5, seg), darkM);
   capTop.position.set(LIFT.x, shaftH + 0.25, LIFT.z); capTop.castShadow = !low; lift.add(capTop);
@@ -385,7 +518,7 @@ export function buildBuilding(scene) {
   // 승강 칸: 유리 원통 + 바닥·지붕 금속 + 위 조명
   const cab = new THREE.Group(); cab.name = 'liftCab'; lift.add(cab);
   const cabH = 2.6, cr = LIFT.r - 0.12;
-  const cabGlass = new THREE.Mesh(new THREE.CylinderGeometry(cr, cr, cabH, seg, 1, true), mat('bld.cabGlass', { color: '#E7F2F7', roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide }));
+  const cabGlass = new THREE.Mesh(new THREE.CylinderGeometry(cr, cr, cabH, seg, 1, true), cabGlassM);
   cabGlass.position.y = cabH / 2; cabGlass.renderOrder = 3; cab.add(cabGlass);
   const cabFloor = new THREE.Mesh(new THREE.CylinderGeometry(cr, cr, 0.12, seg), MAT.steel); cabFloor.position.y = 0.06; cabFloor.castShadow = !low; cab.add(cabFloor);
   const cabLightM = new THREE.MeshStandardMaterial({ color: '#2B2E33', emissive: '#FFE9C7', emissiveIntensity: 0.4, metalness: 0.6, roughness: 0.4 });
@@ -397,15 +530,30 @@ export function buildBuilding(scene) {
   slabs.build(group, 'slabs'); bands.build(group, 'floorBands'); cols.build(group, 'columns');
   core.build(group, 'core'); doors.build(group, 'coreDoors');
   fins.build(group, 'fins'); finsS.build(group, 'finsSouth');
-  ceil.build(group, 'ceilings'); lightBand.build(group, 'deptLightBands');
+  ceil.build(group, 'ceilings'); lightBand.build(group, 'deptLightBands'); cove.build(group, 'coveLines');
   const glowMesh = glow.build(group, 'nightGlow'), glowSMesh = glowS.build(group, 'nightGlowSouth');
   [glowMesh, glowSMesh].forEach((m) => { if (m) { m.renderOrder = 0; m.visible = false; } });
   const gm = glass.build(group, 'glass'), gs = glassS.build(group, 'glassSouth');
   if (gm) gm.renderOrder = 1; if (gs) gs.renderOrder = 1;
 
-  // 그림자: 유리·발광 띠는 그림자 없음. low 는 전부 끔.
-  group.traverse((o) => { if (o.isMesh && low) o.castShadow = false; });
+  // 그림자 정리(2차): 구조 부재(슬래브·띠·기둥·코어·핀·옥상·캐노피)는 그림자를 드리우고 받는다.
+  // 유리·발광체(천장·조명 띠·간접광·다운라이트·간판·후광·장애등)는 드리우지 않는다. low 는 드리우기를 전부 끈다.
+  const emissiveMats = new Set([glassM, railM, liftGlassM, cabGlassM, bandM, coveM, downM, glowM, ceilM, signLitM, haloM, aviM, sign.material]);
+  group.traverse((o) => {
+    if (!o.isMesh) return;
+    if (emissiveMats.has(o.material)) { o.castShadow = false; if (o.material !== ceilM) o.receiveShadow = false; }
+    if (low) o.castShadow = false;
+  });
   scene.add(group);
+
+  // 실내에서 볼 때(실내 걷기): 바깥 유리를 더 맑게 — 반사·불투명도를 줄여 바깥 풍경이 보이게. 카메라 위치로 매 그림 판정.
+  const glassBase = { op: 0.55, env: 2.0, metal: 0.6 };
+  const insideHook = (r, sc, cam) => {
+    const p = cam.position, inside = Math.abs(p.x) < HX && p.z > -HZ && p.z < HZ && p.y > 0 && p.y < TOP;
+    const k = inside ? 0.4 : 1;
+    glassM.opacity = glassBase.op * (inside ? 0.45 : 1); glassM.envMapIntensity = glassBase.env * k; glassM.metalness = glassBase.metal * (inside ? 0.5 : 1);
+  };
+  if (gm) gm.onBeforeRender = insideHook; if (gs) gs.onBeforeRender = insideHook;
 
   // ── 엘리베이터 움직임: 층을 골라 천천히(1.1m/s, 가감속) 오르내리고 3.5초 머무름
   let maxFloor = 10;
@@ -418,8 +566,20 @@ export function buildBuilding(scene) {
     liftState.dur = Math.max(1.5, Math.abs(liftState.to - liftState.from) / 1.1); liftState.t = 0;
   }
 
+  // ── 층별 조명 배율(lights.js → setFloorLight). 0=끔, 0.55=은은, 1=보통, 1.5=밝게. 밤 연출(nt)에 곱해진다.
+  const floorLight = {}; for (let n = 1; n <= 10; n++) floorLight[n] = 1;
+  function setFloorLight(n, m) {
+    if (n == null) { for (let k = 1; k <= 10; k++) setFloorLight(k, m); return; }
+    n = Math.round(n); if (!(n >= 1 && n <= 10)) return;
+    m = Math.max(0, Math.min(2, +m || 0)); floorLight[n] = m;
+    ceil.scaleFloor(n, m);                 // 천장 발광(인스턴스 색 → 발광에만)
+    glow.scaleFloor(n, m); glowS.scaleFloor(n, m); // 창 불빛 막(가산 혼합)
+    lightBand.scaleFloor(n, m, 0.12);      // 본부 색 띠(꺼져도 짙은 선으로 남음)
+    if (n === 10) lastNight = -1;          // 10층 나무 천장은 재질 세기로 → 다음 프레임에 다시 계산
+  }
+
   // ── 밤·낮 갱신 (ENV.night 0~1)
-  let lastNight = -1;
+  let lastNight = -1, blink = 0;
   onFrame((dt) => {
     // 엘리베이터
     if (liftState.t < 1) {
@@ -431,21 +591,37 @@ export function buildBuilding(scene) {
     cab.position.y = liftState.y + 0.02;
 
     const nt = Math.round((ENV.night || 0) * 100) / 100;
+    // 항공 장애등: 밤에 1.5초마다 0.25초 깜빡
+    blink = (blink + dt) % 1.5;
+    const on = nt > 0.3 && blink < 0.25;
+    aviM.color.set(on ? '#FF2A1A' : '#5a1010'); if (on) aviM.color.multiplyScalar(2.2);
+
     if (nt === lastNight) return;
     lastNight = nt;
     ceilM.emissiveIntensity = nt * 1.35;
-    woodCeilM.emissiveIntensity = nt * 0.45;
+    woodCeilM.emissiveIntensity = nt * 0.45 * floorLight[10];
     const b = 0.85 + nt * 1.6; bandM.color.setRGB(b, b, b);
     glowM.opacity = nt * 0.55;
     [glowMesh, glowSMesh].forEach((m) => { if (m) m.visible = nt > 0.02; });
-    glassM.opacity = 0.35 - 0.2 * nt;            // 밤 0.15 + 안쪽 불빛(시안 §4)
+    // 유리: 낮 = 하늘 반사(금속성·환경 반사 높게, 불투명도 0.5), 밤 = 실내가 비치게(0.16, 반사 낮게)
+    glassBase.op = 0.55 - 0.39 * nt; glassBase.env = 2.0 - 1.4 * nt; glassBase.metal = 0.6 - 0.35 * nt;
+    glassM.color.set('#86A9BF').lerp(_c.set('#3E5566'), nt * 0.6);
+    liftGlassM.opacity = 0.3 - 0.12 * nt; liftGlassM.envMapIntensity = 1.9 - 1.1 * nt;
+    railM.envMapIntensity = 1.4 - 0.9 * nt;
+    // 외관 조명: 간접광 라인·다운라이트·간판 광원
+    const cv = 0.55 + nt * 1.9; coveM.color.set('#FFE6C4').multiplyScalar(cv);
+    const dv = 0.7 + nt * 2.4; downM.color.set('#FFF1DC').multiplyScalar(dv);
+    signLitM.color.set('#FFE9C7').multiplyScalar(0.6 + nt * 2.6);
+    haloM.opacity = nt * 0.35; halo.visible = nt > 0.05;
+    if (entry.userData.spot) entry.userData.spot.intensity = nt * 22;
     sign.material.emissiveIntensity = 0.3 + nt * 2.2;
     entry.userData.sign.material.emissiveIntensity = 0.2 + nt * 1.6;
     cabLightM.emissiveIntensity = 0.4 + nt * 1.8;
   });
 
   // ── 단면 보기: n층보다 위를 숨기고 n층 남쪽 유리·핀을 걷어낸다. null 이면 전부.
-  const perFloor = [slabs, bands, cols, core, doors, fins, glass, lightBand, glow];
+  // (대표 21:1x 지시로 main.js 는 이제 setCutaway(null) 만 부른다. 함수는 남겨 둔다.)
+  const perFloor = [slabs, bands, cols, core, doors, fins, glass, lightBand, glow, cove];
   function setCutaway(n) {
     if (n == null) {
       perFloor.forEach((s) => s.show(null)); glassS.show(null); glowS.show(null); finsS.show(null); ceil.show(null);
@@ -464,5 +640,5 @@ export function buildBuilding(scene) {
     if (liftState.cur > n) { liftState.cur = n + 1; pickNext(); }
   }
 
-  return { group, setCutaway };
+  return { group, setCutaway, setFloorLight };
 }

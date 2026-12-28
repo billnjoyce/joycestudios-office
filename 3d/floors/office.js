@@ -5,6 +5,7 @@
 // 방·구역(회의실 A·B, 집중 부스, 탕비실, 특색 구역)은 보이지 않는 선택 상자에 userData.room 을 달고, 유리 메시에는 userData.noPick = true.
 import { THREE, FLOORS, MAT, Q, ENV, onFrame, label, mat } from '../core.js';
 import { mergeGeometries } from '../vendor/jsm/utils/BufferGeometryUtils.js';
+import { makeActor, actorPose } from '../lib/char.js';
 
 /* ───────── 공용: 지오메트리 캐시 · 난수 · 텍스처 ───────── */
 const _gc = new Map();
@@ -121,66 +122,10 @@ function Batch(M, extra) {
   };
 }
 
-/* ───────── 캐릭터 (lib/char.js 와 같은 3등신, 정적 조각은 병합) ───────── */
-const CS = 0.52; // 3.45 단위 → 약 1.8m
-function makeCharP(l) {
-  const parts = { body: [], legs: { '-1': [], '1': [] }, arms: { '-1': [], '1': [] } };
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YXZ'), p = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color();
-  const A = (list, geo, color, x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => {
-    e.set(rx, ry, rz); q.setFromEuler(e); p.set(x, y, z); s.set(sx, sy, sz); m4.compose(p, q, s);
-    const g = geo.clone(); g.applyMatrix4(m4); const n = g.attributes.position.count, a = new Float32Array(n * 3); c.set(color);
-    for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; } g.setAttribute('color', new THREE.BufferAttribute(a, 3)); list.push(g);
-  };
-  const body = parts.body;
-  const pants = l.pants || '#2f3a5c';
-  for (const sd of [-1, 1]) {
-    const L = parts.legs[sd];
-    if (!l.skirt) A(L, CYL(0.22, 0.19, 0.82, 6), pants, 0, -0.45, 0); else A(L, CYL(0.17, 0.15, 0.8, 5), l.skin, 0, -0.45, 0);
-    A(L, BX(0.42, 0.2, 0.64), '#14161f', 0, -0.85, 0.1);
-  }
-  if (l.skirt) A(body, CYL(0.5, 0.78, 0.62, 8), l.skirt, 0, 1.0, 0);
-  if (!l.jacket) A(body, CYL(0.64, 0.56, 1.22, 8), l.shirt, 0, 1.55, 0, 0, 0, 0, 1, 1, 0.74);
-  const sleeve = l.jacket || l.shirt;
-  for (const sd of [-1, 1]) { const R = parts.arms[sd]; A(R, CYL(0.15, 0.12, 0.9, 6), sleeve, sd * 0.06, -0.48, 0, 0, 0, sd * 0.13); A(R, SPH(0.16, 6, 4), l.skin, sd * 0.14, -0.98, 0.02); }
-  if (l.jacket) { A(body, CYL(0.68, 0.6, 1.1, 8), l.jacket, 0, 1.5, 0, 0, 0, 0, 1, 1, 0.8); A(body, BX(0.62, 0.78, 0.05), l.shirt, 0, 1.74, 0.5); for (const sd of [-1, 1]) A(body, BX(0.12, 0.62, 0.06), l.lapel || '#ffffff', sd * 0.3, 1.8, 0.55, 0, 0, sd * 0.4); }
-  if (l.tie) { A(body, BX(0.14, 0.1, 0.05), l.tie, 0, 2.02, 0.6); A(body, BX(0.16, 0.62, 0.05), l.tie, 0, 1.7, 0.61); }
-  if (l.lanyard) { for (const sd of [-1, 1]) A(body, BX(0.05, 0.62, 0.04), l.lanyard, sd * 0.22, 1.88, 0.57, 0, 0, sd * -0.28); A(body, BX(0.3, 0.38, 0.05), '#ffffff', 0, 1.42, 0.62); }
-  A(body, SPH(0.74, 9, 7), l.skin, 0, 2.62, 0, 0, 0, 0, 1, 0.96, 0.95); A(body, CYL(0.17, 0.2, 0.2, 6), l.skin, 0, 2.12, 0);
-  for (const sd of [-1, 1]) { A(body, PLN(0.11, 0.22), '#171a26', sd * 0.27, 2.58, 0.69); A(body, PLN(0.17, 0.08), '#ee8a85', sd * 0.42, 2.4, 0.62); }
-  A(body, PLN(0.2, 0.05), l.female ? '#d6455f' : '#a8564a', 0, 2.33, 0.71);
-  if (l.glasses) for (const sd of [-1, 1]) A(body, new THREE.RingGeometry(0.13, 0.19, 6), '#20242f', sd * 0.27, 2.58, 0.705);
-  A(body, new THREE.SphereGeometry(0.79, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.52), l.hair, 0, 2.66, -0.02, 0, 0, 0, 1, 1, 1.02);
-  A(body, BX(1.18, 0.2, 0.3), l.hair, 0, 2.98, 0.42, 0.35);
-  const st = l.style;
-  if (st === 0 || st === 1) for (const sd of [-1, 1]) A(body, BX(0.14, 0.5, 0.5), l.hair, sd * 0.7, 2.5, -0.1);
-  if (st === 2) A(body, BX(0.8, 0.4, 0.5), l.hair, 0, 3.22, 0.2, 0.5);
-  if (st === 3) { for (const sd of [-1, 1]) A(body, BX(0.2, 1.4, 0.55), l.hair, sd * 0.72, 2.15, -0.05); A(body, BX(1.3, 1.5, 0.2), l.hair, 0, 2.2, -0.55); }
-  if (st === 4) { A(body, SPH(0.32, 6, 4), l.hair, 0, 2.95, -0.72); A(body, CYL(0.14, 0.2, 0.9, 5), l.hair, 0, 2.35, -0.82, 0.2); }
-  if (st === 5) A(body, SPH(0.34, 6, 4), l.hair, 0, 3.45, -0.05);
-  const merge = (list) => { const g = mergeGeometries(list, false); list.forEach((x) => { if (!_gc.has(x)) x.dispose(); }); return g; };
-  const root = new THREE.Group(), inner = new THREE.Group(); inner.scale.setScalar(CS); root.add(inner);
-  const mk = (geo) => { const m = new THREE.Mesh(geo, mats().char); m.castShadow = Q.level === 'high'; m.receiveShadow = true; return m; };
-  inner.add(mk(merge(body)));
-  const P = { legs: {}, arms: {} };
-  for (const sd of [-1, 1]) {
-    const lg = new THREE.Group(); lg.position.set(sd * 0.26, 0.95, 0); lg.add(mk(merge(parts.legs[sd]))); inner.add(lg); P.legs[sd] = lg;
-    const ar = new THREE.Group(); ar.position.set(sd * 0.74, 2.0, 0); ar.add(mk(merge(parts.arms[sd]))); inner.add(ar); P.arms[sd] = ar;
-  }
-  root.userData = { P, inner };
-  return root;
-}
-function pose(g, name, t = 0) {
-  const { P, inner } = g.userData; const sw = Math.sin(t * 6);
-  inner.position.y = 0; for (const s of [-1, 1]) { P.legs[s].rotation.set(0, 0, 0); P.arms[s].rotation.set(0, 0, 0); }
-  if (name === 'walk') { P.legs[-1].rotation.x = sw * 0.7; P.legs[1].rotation.x = -sw * 0.7; P.arms[-1].rotation.x = -sw * 0.6; P.arms[1].rotation.x = sw * 0.6; inner.position.y = Math.abs(sw) * 0.03; }
-  if (name === 'sit' || name === 'type') {
-    inner.position.y = -0.12; for (const s of [-1, 1]) P.legs[s].rotation.x = -Math.PI / 2 * 0.95;
-    if (name === 'sit') for (const s of [-1, 1]) P.arms[s].rotation.x = -0.6;
-    else { P.arms[-1].rotation.x = -1.05 + Math.sin(t * 14) * 0.08; P.arms[1].rotation.x = -1.05 + Math.sin(t * 14 + 3.14) * 0.08; }
-  }
-  if (name === 'stand') { P.arms[1].rotation.x = -0.15; }
-  if (name === 'cup') { P.arms[1].rotation.x = -1.2; P.arms[1].rotation.z = -0.2; }
-}
+/* ───────── 캐릭터: lib/char.js (makeActor·actorPose) 를 쓴다. 3.45 단위 → 약 1.8m ───────── */
+const CS = 0.52;
+const makeCharP = (l) => makeActor(l, Q.level === 'high' ? 'high' : 'mobile', CS, { sitDrop: 0.12 / CS }); // 앉기 -0.12m (의자 높이에 맞춤)
+const pose = (c, name, t = 0) => actorPose(c, name, t);
 const SKINS = ['#f6d3b3', '#eebf98', '#d9a47c', '#fbe0c8'], HAIRS = ['#1d1a1a', '#3b2a20', '#6b4226', '#a8672f', '#2b2f4a'];
 function roleCfg(role, shirt, r) {
   const skin = SKINS[Math.floor(r() * 4)], hair = HAIRS[Math.floor(r() * 5)];

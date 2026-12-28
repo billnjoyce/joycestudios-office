@@ -204,12 +204,12 @@ export function setupInteract({ scene, camera, renderer, controls, floorGroups, 
   const bannerLink = document.createElement('a');
   bannerLink.href = '/2d/';
   bannerLink.textContent = '2D 오피스로 보기';
-  Object.assign(bannerLink.style, { color: '#11151f', background: '#f4f1ea', borderRadius: '999px', padding: '6px 12px', textDecoration: 'none', whiteSpace: 'nowrap' });
+  Object.assign(bannerLink.style, { color: '#11151f', background: '#f4f1ea', borderRadius: '999px', padding: '0 14px', minHeight: '44px', display: 'inline-flex', alignItems: 'center', textDecoration: 'none', whiteSpace: 'nowrap' });
   const bannerX = document.createElement('button');
   bannerX.type = 'button';
   bannerX.textContent = '닫기';
   bannerX.setAttribute('aria-label', '안내 닫기');
-  Object.assign(bannerX.style, { background: 'transparent', color: '#f4f1ea', border: '0', font: 'inherit', cursor: 'pointer', padding: '6px 4px', whiteSpace: 'nowrap' });
+  Object.assign(bannerX.style, { background: 'transparent', color: '#f4f1ea', border: '0', font: 'inherit', cursor: 'pointer', padding: '0 10px', minHeight: '44px', minWidth: '44px', whiteSpace: 'nowrap' });
   bannerX.addEventListener('click', () => { showPill(banner, false); banner.style.pointerEvents = 'none'; });
   const bannerRow = document.createElement('div');
   Object.assign(bannerRow.style, { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' });
@@ -217,14 +217,24 @@ export function setupInteract({ scene, camera, renderer, controls, floorGroups, 
   banner.append(bannerText, bannerRow);
   banner.style.display = 'none';
 
+  // 걷기(walk.js) 중에는 조이스틱(왼쪽 아래)을 가리지 않게 그 위로 올린다 (QA 3차 S2-2)
+  const bannerBottom = banner.style.bottom;
+  function placeBanner() {
+    const w = window.__office3dWalk;
+    const r = w && w.api && w.api.active && typeof w.joyRect === 'function' ? w.joyRect() : null;
+    banner.style.bottom = r && r.height ? `${Math.round(innerHeight - r.top + 12)}px` : bannerBottom;
+  }
   function warnMobile() {
+    placeBanner();
     mobileWarned = true;
     banner.style.display = 'flex';
     requestAnimationFrame(() => showPill(banner, true));
     console.info('[3d] 모바일 저속 → 2D 안내 표시');
   }
 
-  onFrame(() => {
+  let placeAcc = 0;
+  onFrame((dt) => {
+    if (banner.style.display !== 'none' && (placeAcc += dt || 0) > 0.3) { placeAcc = 0; placeBanner(); }
     const now = performance.now();
     if (document.hidden || now - start < WARMUP) { winStart = now; frames = 0; return; }
     if (!winStart) winStart = now;
@@ -254,6 +264,6 @@ export function setupInteract({ scene, camera, renderer, controls, floorGroups, 
     try { localStorage.setItem(HINT_SLOT, '1'); } catch { /* 저장 불가 무시 */ }
   }
 
-  window.__office3dInteract = { perf, pick: (x, y) => onTap(x, y) }; // QA 용
+  window.__office3dInteract = { perf, pick: (x, y) => onTap(x, y), banner, warnMobile }; // QA 용
   return { say, perf };
 }

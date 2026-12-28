@@ -5,6 +5,7 @@
 // 정적 소품은 방·재질별로 합친다. 방 덩어리·바닥에 userData.room = '방 이름'. 조명은 점광원 없이 발광 재질 + 빛 웅덩이.
 import { THREE, Q, mat, onFrame, ENV, floorH } from '../core.js';
 import { mergeGeometries } from '../vendor/jsm/utils/BufferGeometryUtils.js';
+import { makeActor, actorPose, visitorCfg, CHAR_S, SIT_HIP } from '../lib/char.js';
 
 /* ───────────── 공용 도우미 (f1cafe.js · f2arts.js 에 같은 코드 — 파일끼리 import 하지 않음) ───────────── */
 const TMP = { m: new THREE.Matrix4(), q: new THREE.Quaternion(), e: new THREE.Euler(), s: new THREE.Vector3(), p: new THREE.Vector3(), c: new THREE.Color(), b: new THREE.Vector3() };
@@ -40,7 +41,8 @@ class Kit {
     (this.b[key] ||= []).push(geo); return geo;
   }
   // box·cyl 은 y = 밑면, sph·pl 은 y = 가운데
-  box(w, h, d, c, x, y, z, o) { return this.put(new THREE.BoxGeometry(w, h, d), c, x, y + h / 2, z, o); }
+  // low: 부피 0.004㎥ 미만 잔 소품(종이·페이더·책 낱개)은 생략해 삼각형 예산(12.5k)을 지킨다. 발광·화면·유리는 유지.
+  box(w, h, d, c, x, y, z, o) { if (Q.level === 'low' && w * h * d < 0.004 && !(o && /^(e|scr|gl|pool)$/.test(o.b || ''))) return null; return this.put(new THREE.BoxGeometry(w, h, d), c, x, y + h / 2, z, o); }
   // low(모바일): 원기둥·구의 분할을 줄여 삼각형을 절반 가까이로
   cyl(rt, rb, h, c, x, y, z, o = {}) { const sg = o.seg || 10, seg = Q.level === 'low' ? Math.max(5, Math.round(sg * 0.55)) : sg; return this.put(new THREE.CylinderGeometry(rt, rb, h, seg, 1, !!o.open), c, x, y + h / 2, z, o); }
   sph(r, c, x, y, z, o = {}) { const lo = Q.level === 'low', ws = o.ws || 10, hs = o.hs || 6; return this.put(new THREE.SphereGeometry(r, lo ? Math.max(4, Math.round(ws * 0.6)) : ws, lo ? Math.max(3, Math.round(hs * 0.6)) : hs, 0, Math.PI * 2, 0, o.th || Math.PI), c, x, y, z, o); }
@@ -170,69 +172,13 @@ function countMats(G) { const s = new Set(); G.traverse((o) => { if (o.isMesh) s
 const SKIN = ['#F3D2B5', '#E8BE98', '#D6A27A', '#F7DCC6'];
 const HAIR = ['#2A211C', '#4A3326', '#1C1C1F', '#6B4A33', '#8C6A4F'];
 const CLOTH = { beige: '#CDB89A', gray: '#8E9196', navy: '#2F3B57', olive: '#6E7350', cream: '#EDE6D8', brown: '#7B5A44', denim: '#4D5F7A', charcoal: '#3A3C40' };
-function part(fn, M, shadow) { const K = new Kit(); fn(K); const g = new THREE.Group(); for (const { m } of K.mesh({ m: M }, shadow)) g.add(m); return g; }
-function makePerson(o, M) {
-  const shadow = Q.level === 'high';
-  const root = new THREE.Group(), skin = o.skin || SKIN[0], hair = o.hair || HAIR[0], top = o.shirt, pants = o.pants || CLOTH.charcoal;
-  const body = part((K) => {
-    K.box(0.31, 0.14, 0.2, pants, 0, 0.72, 0);
-    K.cyl(0.165, 0.15, 0.5, top, 0, 0.8, 0, { seg: 8, sz: 0.72 });
-    K.cyl(0.12, 0.165, 0.05, top, 0, 1.3, 0, { seg: 8, sz: 0.72 });
-    if (o.coat) K.cyl(0.18, 0.2, 0.62, o.coat, 0, 0.66, 0, { seg: 8, sz: 0.76 });
-    if (o.skirt) K.cyl(0.17, 0.25, 0.34, o.skirt, 0, 0.44, 0, { seg: 8, sz: 0.8 });
-    if (o.apron) { K.box(0.3, 0.6, 0.02, o.apron, 0, 0.62, 0.118); K.box(0.04, 0.3, 0.02, o.apron, -0.1, 1.05, 0.11); K.box(0.04, 0.3, 0.02, o.apron, 0.1, 1.05, 0.11); }
-    if (o.scarf) K.cyl(0.11, 0.13, 0.08, o.scarf, 0, 1.28, 0, { seg: 8 });
-    K.cyl(0.05, 0.055, 0.1, skin, 0, 1.3, 0, { seg: 6 });
-    K.sph(0.155, skin, 0, 1.53, 0, { ws: 9, hs: 6 });
-    for (const s of [-1, 1]) K.box(0.026, 0.04, 0.01, '#1B1D24', s * 0.055, 1.5, 0.148);
-    K.sph(0.166, hair, 0, 1.545, -0.012, { ws: 9, hs: 3, th: Math.PI * 0.56 });
-    K.box(0.27, 0.05, 0.07, hair, 0, 1.63, 0.11, { rx: 0.55 });
-    if (o.style === 1) { K.box(0.29, 0.36, 0.08, hair, 0, 1.24, -0.11); for (const s of [-1, 1]) K.box(0.05, 0.3, 0.12, hair, s * 0.15, 1.3, -0.02); }
-    if (o.style === 2) K.sph(0.075, hair, 0, 1.72, -0.09, { ws: 8, hs: 6 });
-    if (o.style === 3) { K.cyl(0.17, 0.17, 0.08, o.capColor || '#3A3C40', 0, 1.62, 0, { seg: 12 }); K.box(0.22, 0.02, 0.12, o.capColor || '#3A3C40', 0, 1.63, 0.16); }
-    if (o.glasses) for (const s of [-1, 1]) K.box(0.07, 0.04, 0.008, '#2A2C33', s * 0.058, 1.49, 0.158);
-    if (o.bag) K.box(0.08, 0.34, 0.24, o.bag, 0.19, 0.78, 0);
-    if (o.extra) o.extra(K);
-  }, M, shadow);
-  root.add(body);
-  const u = root.userData; u.hip = []; u.knee = []; u.arm = []; u.body = body;
-  for (const s of [-1, 1]) {
-    const hip = new THREE.Group(); hip.position.set(s * 0.085, 0.82, 0); root.add(hip);
-    hip.add(part((K) => K.cyl(0.066, 0.058, 0.42, o.skirt ? skin : pants, 0, -0.42, 0, { seg: 6, open: true }), M, shadow));
-    const knee = new THREE.Group(); knee.position.y = -0.4; hip.add(knee);
-    knee.add(part((K) => { K.cyl(0.056, 0.048, 0.36, o.skirt ? skin : pants, 0, -0.38, 0, { seg: 6, open: true }); K.box(0.1, 0.06, 0.2, o.shoe || '#24262B', 0, -0.42, 0.035); }, M, shadow));
-    const arm = new THREE.Group(); arm.position.set(s * 0.205, 1.27, 0); root.add(arm);
-    arm.add(part((K) => { K.cyl(0.05, 0.044, 0.46, o.coat || top, 0, -0.46, 0, { seg: 6, open: true }); K.sph(0.045, skin, 0, -0.5, 0, { ws: 5, hs: 3 }); }, M, shadow));
-    u.hip.push(hip); u.knee.push(knee); u.arm.push(arm);
-  }
-  u.ph = Math.random() * 10; return root;
+// 사람: lib/char.js 의 3등신 캐릭터(makeActor). low 는 'mobile' 가벼운 판. 방문객이라 이름표·본부 색 없음(visitorCfg).
+function makePerson(o) {
+  return makeActor(visitorCfg(o), Q.level === 'high' ? 'high' : 'mobile', CHAR_S, { ph: Math.random() * 10 });
 }
-// 자세: stand | sit | walk | type | talk | cup | work | listen | look | play | paint | write | read | sing
-function pose(p, name, t) {
-  const u = p.userData, k = t + u.ph, b = u.body;
-  for (let i = 0; i < 2; i++) { u.hip[i].rotation.set(0, 0, 0); u.knee[i].rotation.set(0, 0, 0); u.arm[i].rotation.set(0, 0, 0.06 * (i ? -1 : 1)); }
-  b.position.y = 0; b.rotation.set(0, 0, 0);
-  const sit = ['sit', 'type', 'talk', 'cup', 'listen', 'play', 'write', 'read'].includes(name);
-  if (sit) for (let i = 0; i < 2; i++) { u.hip[i].rotation.x = -1.45; u.knee[i].rotation.x = 1.4; }
-  if (name === 'walk') {
-    const a = Math.sin(k * 6.5) * 0.55;
-    u.hip[0].rotation.x = a; u.hip[1].rotation.x = -a; u.knee[0].rotation.x = Math.max(0, a) * 0.9; u.knee[1].rotation.x = Math.max(0, -a) * 0.9;
-    u.arm[0].rotation.x = -a * 0.8; u.arm[1].rotation.x = a * 0.8; b.position.y = Math.abs(Math.cos(k * 6.5)) * 0.025;
-  }
-  if (name === 'type') { u.arm[0].rotation.x = -1.15 + Math.sin(k * 14) * 0.06; u.arm[1].rotation.x = -1.15 + Math.sin(k * 14 + 2) * 0.06; }
-  if (name === 'write') { u.arm[1].rotation.x = -1.1 + Math.sin(k * 5) * 0.05; u.arm[1].rotation.z = Math.sin(k * 3) * 0.08; u.arm[0].rotation.x = -0.95; b.rotation.x = 0.12; }
-  if (name === 'read') { u.arm[0].rotation.x = -1.25; u.arm[1].rotation.x = -1.25; u.arm[0].rotation.z = -0.3; u.arm[1].rotation.z = 0.3; b.rotation.x = 0.08; }
-  if (name === 'play') { u.arm[0].rotation.x = -1.05 + Math.sin(k * 9) * 0.1; u.arm[1].rotation.x = -1.05 + Math.sin(k * 8 + 1) * 0.1; u.arm[0].rotation.z = Math.sin(k * 1.3) * 0.15; u.arm[1].rotation.z = Math.sin(k * 1.1) * 0.15; b.rotation.z = Math.sin(k * 1.2) * 0.04; }
-  if (name === 'talk') { u.arm[1].rotation.x = -0.7 - Math.max(0, Math.sin(k * 1.7)) * 0.5; u.arm[0].rotation.x = -0.5; b.rotation.y = Math.sin(k * 0.7) * 0.12; }
-  if (name === 'cup') { u.arm[1].rotation.x = -1.35 - Math.max(0, Math.sin(k * 0.6)) * 0.35; u.arm[1].rotation.z = 0.35; u.arm[0].rotation.x = -0.6; }
-  if (name === 'listen') { u.arm[0].rotation.x = -0.55; u.arm[1].rotation.x = -0.55; b.rotation.y = Math.sin(k * 0.5) * 0.08; }
-  if (name === 'work') { u.arm[0].rotation.x = -0.9 + Math.sin(k * 3) * 0.25; u.arm[1].rotation.x = -0.8 + Math.sin(k * 2.3 + 1) * 0.3; b.rotation.y = Math.sin(k * 0.4) * 0.35; }
-  if (name === 'paint') { u.arm[1].rotation.x = -1.6 + Math.sin(k * 2.2) * 0.25; u.arm[1].rotation.z = Math.sin(k * 1.4) * 0.3; u.arm[0].rotation.x = -0.7; }
-  if (name === 'sing') { u.arm[1].rotation.x = -1.5; u.arm[1].rotation.z = 0.5; u.arm[0].rotation.x = -0.3 - Math.max(0, Math.sin(k * 0.9)) * 0.9; b.rotation.y = Math.sin(k * 0.6) * 0.15; }
-  if (name === 'look') { u.arm[0].rotation.x = 0.1; u.arm[1].rotation.x = 0.1; b.rotation.y = Math.sin(k * 0.3) * 0.25; }
-  if (name === 'stand') b.position.y = Math.sin(k * 1.6) * 0.004;
-}
-const SEAT = 0.46, HIP = 0.82;
+// 자세: stand | sit | walk | type | talk | cup | work | listen | look | play | paint | write | read | sing  (lib setPose 가 처리)
+function pose(p, name, t) { actorPose(p, name === 'cup' ? 'sip' : name, t); }
+const SEAT = 0.46, HIP = SIT_HIP;   // 앉은 사람 엉덩이 높이(lib 3등신 기준)
 function seatY(h = SEAT) { return h + 0.06 - HIP; }
 function face(dx, dz) { return Math.atan2(dx, dz); }
 // 걷기: route = [[x, z, 머무는 초, 숨김(밖으로 나감), 머무는 동안 볼 방향], …]
@@ -270,10 +216,12 @@ const C = {
 // 실제 좌표 기준 방·구역 (시안 §2-7-3)
 function zone2(x, z) {
   if (x <= -3.95 && z >= -2.6) return '문학 · 서재';
+  if (x < -8.3 && z < -2.6) return '작품실';          // 대표 지시(12/28 22시): 글을 쓰는 작품실
   if (x < -3 && z < -2.6) return '문학 · 집필실';
+  if (x > 4.2 && x < 8.2 && z > -3.0 && z < -1.0) return '녹음실';
   if (x > 3 && z < -0.8) return '음악 · 공연홀';
   if (x >= -3 && x <= 3 && z < -0.8) return '엘리베이터 홀';
-  if (x > 4 && z > 0.8) return '미술 · 작업실';
+  if (x > 4 && z > 0.8) return '그림 작업실';
   if (z > 3.2) return 'Joyce Arts 창가 라운지';
   return '미술 · 전시';
 }
@@ -295,6 +243,7 @@ export function buildArts() {
   const K = new Kit(false, zone2);
 
   /* ── 아틀라스: 전시 글자 판 · 직접 그린 그림 · 책등 · 안내 ── */
+  const onAirMat = new THREE.MeshBasicMaterial({ color: '#FF2A2A' });
   const A = new Atlas(2048);
   EXHIBIT.forEach((e, i) => {
     if (e.cover) A.add('ex' + i, 400, 550, (g, w, h) => {
@@ -322,6 +271,7 @@ export function buildArts() {
   PAL.forEach((p, i) => A.add('pt' + i, 420, 320, painting(100 + i * 7, p)));
   A.add('arts', 1300, 300, (g, w, h) => { T(g, 'Joyce Arts', w / 2, 120, 160, '#F2E6CF', { weight: 800 }); T(g, '문학 · 음악 · 미술', w / 2, 240, 64, '#C9A15A', { weight: 600 }); });
   for (const [k, t, e] of [['zLit', '문학', 'Literature'], ['zMus', '음악', 'Music'], ['zArt', '미술', 'Art']]) A.add(k, 560, 150, (g, w, h) => { g.fillStyle = '#2B2E33'; rr(g, 0, 0, w, h, 18); g.fill(); g.fillStyle = '#C9A15A'; g.fillRect(0, 0, 14, h); T(g, t, 150, h / 2, 76, '#F4F3EF', { weight: 800 }); T(g, e, 380, h / 2 + 6, 40, '#B9BDC4', { weight: 500 }); });
+  for (const [k, t, e, f] of [['zRec', '녹음실', 'Recording', 76], ['zPnt', '그림 작업실', 'Painting', 56], ['zWr', '작품실', 'Writing', 76]]) A.add(k, 560, 150, (g, w, h) => { g.fillStyle = '#2B2E33'; rr(g, 0, 0, w, h, 18); g.fill(); g.fillStyle = '#C9A15A'; g.fillRect(0, 0, 14, h); T(g, t, 190, h / 2, f, '#F4F3EF', { weight: 800, maxW: 280 }); T(g, e, 440, h / 2 + 6, 36, '#B9BDC4', { weight: 500 }); });
   for (const [k, t, e] of [['wP', '시', 'Poetry'], ['wS', '창작 단편', 'Short Stories'], ['wE', '에세이', 'Essays']]) A.add(k, 360, 480, (g, w, h) => { g.fillStyle = '#F2EBDD'; g.fillRect(0, 0, w, h); g.strokeStyle = '#8A6446'; g.lineWidth = 4; g.strokeRect(24, 24, w - 48, h - 48); T(g, t, w / 2, h / 2 - 30, 70, '#2B2E33', { weight: 800, maxW: w - 80 }); T(g, e, w / 2, h / 2 + 50, 34, '#8A6446', { weight: 500 }); g.fillStyle = '#8A6446'; g.fillRect(w / 2 - 30, h / 2 + 100, 60, 3); });
   A.add('onair', 360, 110, (g, w, h) => { g.fillStyle = '#2A0F12'; rr(g, 0, 0, w, h, 20); g.fill(); T(g, 'ON AIR · 녹음 중', w / 2, h / 2 + 2, 44, '#FF6B6B', { weight: 800 }); });
   A.add('stage', 900, 160, (g, w, h) => { T(g, 'Joyce Arts Stage', w / 2, 62, 76, '#F2E6CF', { weight: 800 }); T(g, '낭독 · 공연 · 녹음', w / 2, 128, 38, '#C9A15A', { weight: 600 }); });
@@ -341,13 +291,16 @@ export function buildArts() {
   const fArt = mat('f2:fArt', { map: noiseTex(54, '#D8D6D0', 0.05, 160), roughness: 0.85 });
   floorPlane(G, 7.8, 10.4, -7.9, 2.6, fLit, 2, '문학 · 서재');
   floorPlane(G, 8.8, 5.2, -7.4, -5.2, fLit, 2, '문학 · 집필실');
+  floorPlane(G, 3.5, 5.2, -10.05, -5.2, mat('f2:fWork', { map: plankTex(56, '#7A5638', { rows: 10, vary: 0.12 }), roughness: 0.6 }), 2, '작품실', 0.006);
   floorPlane(G, 6, 2.1, 0, -1.95, fLit, 2, '엘리베이터 홀');
   floorPlane(G, 8.8, 6.9, 7.4, -4.35, fMus, 1.5, '음악 · 공연홀');
   floorPlane(G, 8, 3.8, 0, 1.0, fArt, 3, '미술 · 전시');
   floorPlane(G, 8, 4.7, 0, 5.45, fArt, 3, 'Joyce Arts 창가 라운지');
-  floorPlane(G, 7.8, 8.7, 7.9, 3.45, fArt, 3, '미술 · 작업실');
-  sign('arts', 3.4, 0.78, 0, 2.55, -2.96, 0, 'atlasE');
-  K.box(3.7, 0.05, 0.08, '#ffffff', 0, 3.0, -2.93, { b: 'e' });
+  floorPlane(G, 7.8, 8.7, 7.9, 3.45, fArt, 3, '그림 작업실');
+  floorPlane(G, 3.8, 1.9, 6.2, -2.0, mat('f2:fRec', { map: noiseTex(55, '#2B2E36', 0.06), roughness: 1 }), 1.5, '녹음실', 0.006);
+  sign('arts', 4.8, 1.1, 0, 2.5, -2.96, 0, 'atlasE');   // 입구 대형 사인 「Joyce Arts」(은은한 발광)
+  K.box(5.1, 0.05, 0.08, '#ffffff', 0, 3.12, -2.93, { b: 'e' }); K.box(5.1, 0.05, 0.08, '#ffffff', 0, 1.9, -2.93, { b: 'e' });
+  K.pl(5.6, 2.0, '#ffffff', 0, 2.5, -2.9, { b: 'glow' });
 
   /* ── 문학 · 서재: 서쪽 벽 책장(높이 3.0) ── */
   const shelfRun = (x, z0, z1, ry, h = 3.0) => { // 벽 따라 책장 (ry: 책장이 보는 방향)
@@ -396,6 +349,11 @@ export function buildArts() {
   K.box(1.1, 1.2, 0.5, C.oak, -6.8, 0, -7.5); for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) K.box(0.3, 0.24, 0.02, C.woodD, -7.15 + c * 0.35, 0.1 + r * 0.28, -7.24); // 카드 서랍장
   armchair(K, -7.0, -4.0, Math.PI * 0.75, C.leather);
   plant(K, -5.3, -7.3, 1.2); plant(K, -3.6, -3.4, 1.0);
+  // 작품실(대표 지시: 작품을 쓰는 방) 보강: 높은 책장 · 아늑한 러그 · 노트북 · 스탠드 · 방 이름판
+  shelfRun(-11.6, -7.5, -3.2, Math.PI / 2, 3.0);
+  K.box(3.8, 0.012, 2.6, '#6B3A2E', -9.6, 0, -5.3); K.box(3.4, 0.014, 2.2, '#8C4F3A', -9.6, 0, -5.3); K.box(2.6, 0.016, 1.4, '#C9A15A', -9.6, 0, -5.3);
+  K.box(0.34, 0.02, 0.24, '#C9CCD4', -9.05, 0.79, -5.3, { ry: 0.2, b: 'k' }); K.box(0.34, 0.22, 0.012, '#17181B', -9.1, 0.9, -5.42, { ry: 0.2, rx: -0.25, b: 'scr' });
+  floorLamp(K, -4.4, -6.6); sign('zWr', 1.3, 0.35, -9.1, 2.85, -7.72, 0, 'atlasE');
 
   /* ── 엘리베이터 홀 · 안내 ── */
   K.box(0.9, 0.45, 0.4, C.oak, -2.0, 0, -1.6); K.box(0.9, 0.45, 0.4, C.oak, 2.0, 0, -1.6);
@@ -420,7 +378,7 @@ export function buildArts() {
   for (const z of [0.25, 1.75]) { K.box(8.0, 0.04, 0.06, C.frame, 0, 3.45, z, { b: 'k' }); for (const x of [-3.5, 0, 3.5]) K.box(0.02, 0.12, 0.02, C.frame, x, 3.48, z, { b: 'k' }); }
   // 조각 받침대 + 조각(추상)
   K.box(0.6, 1.0, 0.6, C.white, 0, 0, 2.55, { b: 'g' });
-  K.put(new THREE.TorusKnotGeometry(0.2, 0.06, 48, 6, 2, 3), '#C9A15A', 0, 1.35, 2.55, { b: 'k' });
+  K.put(new THREE.TorusKnotGeometry(0.2, 0.06, low ? 14 : 48, low ? 4 : 6, 2, 3), '#C9A15A', 0, 1.35, 2.55, { b: 'k' });
   K.pl(1.6, 1.6, '#ffffff', 0, 1.01, 2.55, { rx: -Math.PI / 2, b: 'pool' });
   for (const x of [-2.3, 2.3]) { K.box(1.5, 0.08, 0.45, C.oak, x, 0.42, 2.55); for (const s of [-1, 1]) K.box(0.08, 0.42, 0.4, C.frame, x + s * 0.65, 0, 2.55, { b: 'k' }); }
   sign('zArt', 1.3, 0.35, 0, 3.05, 1.09, 0, 'atlasE');
@@ -446,7 +404,7 @@ export function buildArts() {
   for (const [x, z] of [[9.2, -3.0], [10.1, -3.0], [11.0, -3.0]]) { K.cyl(0.07, 0.09, 0.2, C.black, x, 3.15, z, { rx: 0.6, seg: 8, b: 'k' }); K.cyl(0.08, 0.9, 3.0, '#ffffff', x, SY + 0.05, z - 1.1, { rx: -0.35, seg: 12, open: true, b: 'glow' }); }
   K.pl(2.8, 2.2, '#ffffff', 9.8, SY + 0.01, -4.4, { rx: -Math.PI / 2, b: 'pool' });
   // 객석 의자 12 (3열 × 4)
-  for (const x of [4.6, 5.7, 6.8]) for (const z of [-6.3, -5.3, -4.3, -3.3]) chair(K, x, z, Math.PI / 2, C.frame, C.velvet);
+  for (const x of (Q.level === 'low' ? [5.2, 6.8] : [4.6, 5.7, 6.8])) for (const z of [-6.3, -5.3, -4.3, -3.3]) chair(K, x, z, Math.PI / 2, C.frame, C.velvet);
   // 유리 칸막이(z −0.9) + 문 틈
   K.box(5.6, 3.3, 0.05, '#ffffff', 5.9, 0, -0.9, { b: 'gl' }); K.box(2.0, 3.3, 0.05, '#ffffff', 10.8, 0, -0.9, { b: 'gl' });
   for (const x of [3.1, 8.7, 9.8, 11.8]) K.box(0.06, 3.3, 0.08, C.frame, x, 0, -0.9, { b: 'k' }); K.box(8.7, 0.06, 0.1, C.frame, 7.45, 3.3, -0.9, { b: 'k' });
@@ -464,12 +422,47 @@ export function buildArts() {
   K.box(1.4, 0.9, 0.6, C.white, 11.4, 0, 5.0, { b: 'g', ry: Math.PI / 2 }); K.box(0.5, 0.12, 0.4, C.steel, 11.4, 0.8, 5.0, { b: 'k' }); K.cyl(0.015, 0.015, 0.3, C.steel, 11.6, 0.9, 5.0, { seg: 5, b: 'k' });
   K.box(2.8, 2.0, 0.04, C.oak, 6.0, 0, 0.97); for (const s of [-1, 1]) K.box(0.04, 2.0, 0.4, C.oak, 6.0 + s * 1.38, 0, 1.15); for (let r = 0; r < 5; r++) K.box(2.7, 0.03, 0.38, C.woodD, 6.0, 0.05 + r * 0.49, 1.15);
   const jr = rng(88); for (let r = 0; r < 4; r++) for (let i = 0; i < 8; i++) { const c = ['#C8553D', '#2F3B57', '#D9A441', '#3E5C46', '#E9E2D2', '#8A6446'][(jr() * 6) | 0]; if (jr() < 0.5) K.cyl(0.06, 0.06, 0.18, c, 4.85 + i * 0.32, 0.08 + r * 0.5, 1.2, { seg: 8 }); else K.box(0.22, 0.2 + jr() * 0.15, 0.25, c, 4.85 + i * 0.32, 0.08 + r * 0.5, 1.2); }
-  for (let i = 0; i < 4; i++) { K.box(0.04, 0.9, 0.7, C.walnut, 11.75, 1.2, 2.0 + i * 0.0, { ry: 0 }); }
-  K.box(0.05, 1.0, 1.3, C.walnut, 11.76, 1.2, 1.6); sign('pt3', 1.2, 0.92, 11.72, 1.7, 1.6, -Math.PI / 2, 'atlas');
+  // 완성작 전시벽: 북벽 3 + 동벽 3 (그림 = 코드로 그린 추상 색면)
+  [[8.7, 'pt0'], [9.9, 'pt1'], [11.0, 'pt2']].forEach(([x, k]) => frameAt(k, 0.9, 0.7, x, 1.75, 1.0, 0, null));
+  [[1.7, 'pt3'], [2.9, 'pt4'], [4.1, 'pt6']].forEach(([z, k]) => frameAt(k, 0.9, 0.7, 11.74, 1.75, z, -Math.PI / 2, null));
+  // 작업 테이블 스탠드 조명 + 바닥 스탠드
+  K.cyl(0.08, 0.1, 0.02, C.brass, 8.8, 0.92, 2.7, { seg: 10, b: 'k' }); K.cyl(0.012, 0.012, 0.34, C.brass, 8.8, 0.92, 2.7, { seg: 5, b: 'k' }); K.cyl(0.04, 0.12, 0.12, '#D9A441', 8.8, 1.24, 2.7, { seg: 10, b: 'g' }); K.sph(0.035, '#ffffff', 8.8, 1.24, 2.7, { ws: 6, hs: 4, b: 'e' });
+  floorLamp(K, 8.4, 4.4);
   const sr = rng(99); const EZ = [[5.0, 5.4], [6.6, 5.8], [10.4, 5.4]]; for (let i = 0; i < 24; i++) { const c = ['#C8553D', '#2F3B57', '#D9A441', '#3E5C46', '#A1457A', '#3C6FD8'][i % 6], [ex, ez] = EZ[i % 3]; K.put(new THREE.CircleGeometry(0.02 + sr() * 0.06, 6), c, ex + (sr() - 0.5) * 1.6, 0.02, ez + 0.2 + (sr() - 0.3) * 1.4, { rx: -Math.PI / 2, sx: 1 + sr(), b: 'g' }); }
   K.box(3.0, 0.012, 2.0, '#CFC9BE', 6.0, 0, 6.1); // 이젤 아래 보호 천
   for (const x of [5.4, 7.2, 10.2]) { K.cyl(0.12, 0.16, 0.08, C.frame, x, H - 0.3, 5.0, { seg: 10, b: 'k' }); K.sph(0.06, '#ffffff', x, H - 0.34, 5.0, { ws: 6, hs: 4, b: 'e' }); K.pl(2.4, 2.4, '#ffffff', x, 0.01, 5.4, { rx: -Math.PI / 2, b: 'pool' }); }
-  sign('zArt', 1.3, 0.35, 8.4, 2.7, 1.38, 0, 'atlasE');
+  sign('zPnt', 1.3, 0.35, 8.4, 2.7, 1.38, 0, 'atlasE');
+
+  /* ── 녹음실 (음악 · 공연홀 남서, x 4.3~8.1 · z −3.0~−1.05): 유리 방음 부스 + 조정실 ── */
+  { const X0 = 4.3, X1 = 8.1, MX = 6.4, Z0 = -2.95, Z1 = -1.05, RH = 2.5, gl = (w, h, d, x, y, z) => K.box(w, h, d, '#ffffff', x, y, z, { b: 'gl' }), post = (x, z) => K.box(0.06, RH, 0.06, C.frame, x, 0, z, { b: 'k' });
+    for (const [x, z] of [[X0, Z0], [MX, Z0], [X1, Z0], [X0, Z1], [MX, Z1], [X1, Z1]]) post(x, z);
+    K.box(X1 - X0, 0.06, 0.08, C.frame, (X0 + X1) / 2, RH, Z0, { b: 'k' }); K.box(X1 - X0, 0.06, 0.08, C.frame, (X0 + X1) / 2, RH, Z1, { b: 'k' });
+    gl(X1 - X0, 0.04, Z1 - Z0, (X0 + X1) / 2, RH + 0.02, (Z0 + Z1) / 2);                 // 유리 천장(위에서 안이 보임)
+    gl(X1 - MX, RH, 0.03, (MX + X1) / 2, 0, Z0); gl(0.03, RH, Z1 - Z0, MX, 0, (Z0 + Z1) / 2); // 부스 북·서(조정창)
+    gl(0.7, RH, 0.03, 6.75, 0, Z1); gl(0.5, RH, 0.03, 7.85, 0, Z1);                      // 부스 남쪽(문틈 7.1~7.6)
+    gl(1.0, RH, 0.03, 4.85, 0, Z1);                                                       // 조정실 남쪽(문틈 5.35~6.15)
+    for (let i = 0; i < 4; i++) { K.box(0.08, 1.6, 0.42, i % 2 ? C.felt2 : C.felt, X0 + 0.02, 0.5, Z0 + 0.3 + i * 0.5); K.box(0.46, 1.6, 0.08, i % 2 ? C.felt2 : C.felt, X0 + 0.3 + i * 0.5 + 0.1, 0.5, Z0 + 0.02); } // 조정실 흡음 패널
+    for (let i = 0; i < 3; i++) K.box(0.08, 1.5, 0.52, i % 2 ? C.felt2 : C.felt, X1 - 0.08, 0.5, Z0 + 0.25 + i * 0.6);      // 부스 동쪽 흡음 패널
+    for (let i = 0; i < 3; i++) K.box(0.5, 1.3, 0.08, i % 2 ? C.felt : C.felt2, MX + 0.4 + i * 0.5, 0.6, Z0 + 0.05);       // 부스 북쪽 아래 패널
+    K.box(1.6, 0.012, 1.7, '#3A3D42', 7.25, 0.01, -2.0);                                                                     // 부스 카펫
+    // 부스: 마이크 스탠드 + 팝필터 + 보면대 + 스툴
+    K.at(7.2, 0, -2.0, 0, () => { K.cyl(0.17, 0.2, 0.03, C.black, 0, 0, 0, { seg: 10, b: 'k' }); K.cyl(0.012, 0.012, 1.45, C.black, 0, 0, 0, { seg: 5, b: 'k' }); K.cyl(0.01, 0.01, 0.4, C.black, 0, 1.45, 0.17, { rx: 1.2, seg: 4, b: 'k' });
+      K.cyl(0.032, 0.026, 0.14, '#3A3C40', 0, 1.42, 0.36, { rx: 1.5, seg: 8, b: 'k' }); K.cyl(0.11, 0.11, 0.012, '#1E2024', 0, 1.3, 0.5, { rx: Math.PI / 2, seg: 14, b: 'k' }); K.cyl(0.006, 0.006, 0.2, C.black, 0, 1.3, 0.4, { rx: Math.PI / 2, seg: 4, b: 'k' }); });
+    K.cyl(0.18, 0.2, 0.05, C.leather, 7.2, 0.62, -1.4, { seg: 10 }); K.cyl(0.015, 0.015, 0.62, C.steel, 7.2, 0, -1.4, { seg: 5, b: 'k' });
+    K.box(0.3, 0.2, 0.01, C.black, 7.7, 1.15, -2.2, { rx: -0.3, ry: -0.5, b: 'k' }); K.cyl(0.01, 0.01, 1.15, C.black, 7.7, 0, -2.2, { seg: 4, b: 'k' });
+    // 조정실: 믹싱 데스크 + 모니터 스피커 2 + 화면 + 의자
+    K.box(1.7, 0.72, 0.7, '#2B2E33', 5.3, 0, -2.45); K.box(1.76, 0.05, 0.76, C.black, 5.3, 0.72, -2.45, { b: 'k' });
+    for (let i = 0; i < 12; i++) { K.box(0.045, 0.012, 0.22, ['#C9A15A', '#E9E2D2', '#C8553D'][i % 3], 4.6 + i * 0.126, 0.775, -2.3, { b: 'k' }); K.cyl(0.018, 0.018, 0.02, '#9EA4AD', 4.6 + i * 0.126, 0.775, -2.58, { seg: 6, b: 'k' }); }
+    K.box(1.5, 0.012, 0.03, '#32D583', 5.3, 0.775, -2.72, { b: 'e' });
+    for (const x of [4.55, 6.05]) { K.box(0.27, 0.42, 0.26, C.black, x, 1.05, -2.78, { b: 'k' }); K.cyl(0.095, 0.095, 0.012, '#4A4D52', x, 1.2, -2.64, { rx: Math.PI / 2, seg: 10, b: 'k' }); K.cyl(0.025, 0.025, 0.012, '#4A4D52', x, 1.37, -2.64, { rx: Math.PI / 2, seg: 6, b: 'k' }); K.cyl(0.02, 0.02, 0.3, C.frame, x, 0.75, -2.78, { seg: 5, b: 'k' }); }
+    K.box(0.55, 0.32, 0.03, C.black, 5.3, 1.0, -2.78, { rx: -0.1, b: 'scr' }); K.cyl(0.02, 0.02, 0.2, C.frame, 5.3, 0.77, -2.78, { seg: 5, b: 'k' });
+    chair(K, 5.3, -1.65, Math.PI, C.frame, '#3A3D42', true);
+    sign('zRec', 1.1, 0.3, 5.1, 2.25, Z1 + 0.03, 0, 'atlasE');
+    sign('onair', 0.9, 0.27, 7.35, 2.2, Z1 + 0.03, 0, 'atlasE');
+    K.pl(1.9, 1.9, '#FF4040', 7.25, 0.02, -2.0, { rx: -Math.PI / 2, b: 'pool' });
+    // 「ON AIR」 빨간 표시등: 따로 만들어 천천히 깜빡임(아래 onFrame)
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.07, 0.05), onAirMat); lamp.position.set(7.35, 2.38, Z1 + 0.03); lamp.name = 'onair-lamp'; lamp.userData.room = '녹음실'; lamp.userData.noPick = true; G.add(lamp);
+    const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.05), onAirMat); bulb.position.set(6.92, 2.2, Z1 + 0.03); bulb.userData.room = '녹음실'; bulb.userData.noPick = true; G.add(bulb); }
 
   /* ── 창가 라운지 (z +3~+7.8, x −4~+4) ── */
   for (const x of [-2.4, 2.4]) { K.box(1.8, 0.42, 0.5, C.oak, x, 0, 7.2); K.box(1.7, 0.08, 0.46, '#8E8A80', x, 0.42, 7.2); }
@@ -484,7 +477,7 @@ export function buildArts() {
 
   /* ── 방문객 4~8 (low 4) ── */
   const P = [];
-  const add = (o, x, z, ry, act, y = 0) => { const p = makePerson(o, M.m); p.position.set(x, y, z); p.rotation.y = ry; G.add(p); const q = { p, act, rank: P.length }; P.push(q); return q; };
+  const add = (o, x, z, ry, act, y = 0) => { const p = makePerson(o); p.position.set(x, y, z); p.rotation.y = ry; G.add(p); const q = { p, act, rank: P.length }; P.push(q); return q; };
   add({ shirt: '#1E2024', pants: '#1E2024', skin: SKIN[2], hair: HAIR[2], style: 1 }, 10.0, -4.28, Math.PI, 'play', SY + seatY(0.48));                    // 0 피아노
   add({ shirt: CLOTH.cream, pants: CLOTH.olive, skin: SKIN[0], hair: HAIR[3], style: 2, apron: '#8E8A80' }, 5.0 + Math.sin(0.25) * 0.8, 5.4 + Math.cos(0.25) * 0.8, Math.PI + 0.25, 'paint');                 // 1 이젤
   const walker = add({ shirt: CLOTH.navy, coat: CLOTH.beige, pants: CLOTH.charcoal, skin: SKIN[1], hair: HAIR[1], glasses: true }, -3.0, 2.0, Math.PI, 'look'); // 2 관람(걷기)
@@ -503,16 +496,16 @@ export function buildArts() {
     const h = e.hour ?? 12, lim = Math.min(QS.get('crowd') === 'max' ? 99 : h >= 9 && h < 22 ? 8 : 3, low ? 4 : 99);
     for (const q of P) { if (q.walker) continue; q.p.visible = q.rank < lim; if (q.p.visible) pose(q.p, q.act, t); }
     if (walker.rank < lim) gal.step(dt, t); else walker.p.visible = false;
-    onAir.t += dt;
+    onAir.t += dt; onAirMat.color.setRGB(1, 0.16, 0.16).multiplyScalar(0.3 + 0.7 * (0.5 + 0.5 * Math.sin(onAir.t * 1.7)));  // ON AIR: 약 3.7초 주기로 천천히 깜빡
   });
-  G.userData.rooms = ['문학 · 서재', '문학 · 집필실', '음악 · 공연홀', '미술 · 전시', '미술 · 작업실', 'Joyce Arts 창가 라운지', '엘리베이터 홀'];
+  G.userData.rooms = ['문학 · 서재', '문학 · 집필실', '작품실', '음악 · 공연홀', '녹음실', '미술 · 전시', '그림 작업실', 'Joyce Arts 창가 라운지', '엘리베이터 홀'];
   if (QS.has('tri')) console.info('[3d] f2arts 삼각형', countTris(G), '재질', countMats(G));
   return G;
 }
 
 /* ───────────── 소품 ───────────── */
 function chair(K, x, z, ry, frame = C.woodD, seat = '#8A6A55') {
-  K.at(x, 0, z, ry, () => { for (const sx of [-1, 1]) K.box(0.035, 0.44, 0.4, frame, sx * 0.18, 0, 0); K.box(0.42, 0.05, 0.42, seat, 0, 0.42, 0); K.box(0.42, 0.38, 0.04, frame, 0, 0.5, -0.2, { rx: -0.08 }); });
+  K.at(x, 0, z, ry, () => { if (Q.level === 'low') K.box(0.3, 0.44, 0.3, frame, 0, 0, 0); else for (const sx of [-1, 1]) K.box(0.035, 0.44, 0.4, frame, sx * 0.18, 0, 0); K.box(0.42, 0.05, 0.42, seat, 0, 0.42, 0); K.box(0.42, 0.38, 0.04, frame, 0, 0.5, -0.2, { rx: -0.08 }); });
 }
 function armchair(K, x, z, ry, c) { K.at(x, 0, z, ry, () => { K.box(0.75, 0.4, 0.75, c, 0, 0.06, 0); K.box(0.75, 0.5, 0.16, c, 0, 0.46, -0.3, { rx: -0.1 }); for (const s of [-1, 1]) K.box(0.12, 0.22, 0.7, c, s * 0.33, 0.46, 0); for (const s of [-1, 1]) K.box(0.05, 0.06, 0.05, C.walnut, s * 0.3, 0, 0.3); }); }
 function cup(K, x, y, z) { K.cyl(0.04, 0.032, 0.085, '#F4F1EA', x, y + 0.008, z, { seg: 7, b: 'g', open: true }); K.cyl(0.036, 0.036, 0.004, '#6B4A32', x, y + 0.075, z, { seg: 7 }); K.cyl(0.07, 0.07, 0.008, '#F4F1EA', x, y, z, { seg: 8, b: 'g' }); }

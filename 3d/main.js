@@ -80,7 +80,18 @@ status('');
 // 층 단면 보기: 층 버튼 → 위층 숨김 + 카메라 이동
 const tween = { from: null, to: null, t: 1 };
 function flyTo(pos, target) { tween.from = { p: camera.position.clone(), t: controls.target.clone() }; tween.to = { p: pos, t: target }; tween.t = 0; controls.autoRotate = false; }
+let walk = null, lights = null; // walk.js(실내 걷기)가 있으면 단면 대신 건물 안으로 들어간다 (대표 21:1x 지시)
 function showFloor(n) {
+  lights?.setFloor?.(n);
+  if (walk) {
+    for (const g of Object.values(floorGroups)) g.visible = true;
+    building?.setCutaway?.(null);
+    for (const [k, hs] of Object.entries(floorHemis)) for (const h of hs) { const on = +k === n; h.visible = on; h.intensity = on ? (h.userData.base || 1) * 0.45 : 0; }
+    document.querySelectorAll('#floors button').forEach((b) => b.classList.toggle('on', +b.dataset.f === n));
+    $('#floorname').textContent = n == null ? '' : `${n}F · ${FLOORS[n].name}`;
+    if (n == null) { walk.exit(); controls.enabled = true; flyTo(HOME.pos.clone(), HOME.target.clone()); return; }
+    controls.autoRotate = false; walk.enter(n); return;
+  }
   for (const [k, g] of Object.entries(floorGroups)) g.visible = n == null || +k <= n;
   building?.setCutaway?.(n);
   for (const [k, hs] of Object.entries(floorHemis)) for (const h of hs) { const on = +k === n; h.visible = on; h.intensity = on ? (h.userData.base || 1) * 0.45 : 0; }
@@ -88,17 +99,27 @@ function showFloor(n) {
   $('#floorname').textContent = n == null ? '' : `${n}F · ${FLOORS[n].name}`;
   if (n == null) { flyTo(HOME.pos.clone(), HOME.target.clone()); return; }
   const y = floorY(n) + 1.4;
-  flyTo(new THREE.Vector3(14, y + 14, 22), new THREE.Vector3(0, y, 0));
+  // 1·2층은 층이 낮아 땅·하늘이 화면을 많이 차지 → 더 가깝게. 모바일(세로 화면)은 조금 더 멀게 (QA S2-2)
+  const k = (n <= 2 ? 0.8 : 1) * (mobile ? 1.25 : 1);
+  flyTo(new THREE.Vector3(14 * k, y + 12 * k, 22 * k), new THREE.Vector3(0, y + (n <= 2 ? 0.6 : 0), 0));
 }
 const fb = $('#floors');
 for (let n = 10; n >= 1; n--) { const b = document.createElement('button'); b.dataset.f = n; b.textContent = n + 'F'; b.title = FLOORS[n].name; b.onclick = () => showFloor(n); fb.appendChild(b); }
 const all = document.createElement('button'); all.textContent = '전체'; all.onclick = () => showFloor(null); fb.appendChild(all);
+// 실내 PBR 재질(반서희 tex.js) — 층당 0.4~0.8초라 첫 화면 뒤로 미뤄 층마다 나눠 적용
+load('./tex.js', (m) => { const gs = Object.values(floorGroups); const step = () => { const g = gs.shift(); if (!g) return; try { m.upgradeFloor(g, { renderer }); } catch (e) { console.info('tex skip', e); } setTimeout(step, 30); }; setTimeout(step, 1500); });
+await load('./signs.js', (m) => m.buildSigns(floorGroups, Q, camera)); // 구역 표지판 (대표 21:4x)
+await load('./desks.js', (m) => m.buildDesks(floorGroups, Q, camera)); // 책상 명패 (대표 21:5x)
+await load('./metrics.js', (m) => m.setupMetrics({ scene, floorGroups, camera, Q })); // 실시간 지표 (대표 22:1x)
+lights = await load('./lights.js', (m) => m.setupLights({ scene, floorGroups, building, Q })); // 층별·전체 조명 (대표 21:5x)
+const fx = await load('./fx.js', (m) => m.createFX({ renderer, scene, camera, Q, mobile })); // 후처리(검은 화면 감지 시 스스로 끔)
+walk = await load('./walk.js', (m) => m.setupWalk({ scene, camera, renderer, controls, floorGroups, building, floorY, showFloor: (n) => showFloor(n) }));
 if (qs.has('f')) showFloor(+qs.get('f'));
 
 // 시간·계절 표시
 function hud() { const p = { dawn: '새벽', morning: '아침', day: '낮', sunset: '노을', night: '밤' }[ENV.phase] || ''; const s = { spring: '봄', summer: '여름', autumn: '가을', winter: '겨울' }[ENV.season] || ''; const w = { clear: '맑음', cloudy: '흐림', rain: '비', snow: '눈' }[ENV.weather] || ''; $('#clock').textContent = `${s} · ${p} · ${w}`; }
 
-addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); composer?.setSize(innerWidth, innerHeight); });
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); composer?.setSize(innerWidth, innerHeight); fx?.setSize?.(innerWidth, innerHeight); });
 
 const clock = new THREE.Clock(); let acc = 0;
 renderer.setAnimationLoop(() => {
@@ -106,8 +127,8 @@ renderer.setAnimationLoop(() => {
   if (tween.t < 1) { tween.t = Math.min(1, tween.t + dt / 1.2); const k = 1 - Math.pow(1 - tween.t, 3); camera.position.lerpVectors(tween.from.p, tween.to.p, k); controls.target.lerpVectors(tween.from.t, tween.to.t, k); }
   env?.update?.(dt, t);
   for (const f of frameFns) { try { f(dt, t, ENV); } catch (e) { console.warn(e); } }
-  controls.update();
-  composer ? composer.render() : renderer.render(scene, camera);
+  if (walk?.active) walk.update(dt); else controls.update();
+  fx?.enabled ? fx.render(dt) : composer ? composer.render() : renderer.render(scene, camera);
   if ((acc += dt) > 1) { acc = 0; hud(); }
 });
 hud();

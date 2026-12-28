@@ -66,6 +66,14 @@ function samplePal(arr, a) {
   P.top.lerpColors(A.top, B.top, t); P.bot.lerpColors(A.bot, B.bot, t); P.sun.lerpColors(A.sun, B.sun, t); P.water.lerpColors(A.water, B.water, t);
   P.sunI = lerp(A.sunI, B.sunI, t); P.night = lerp(A.night, B.night, t); P.exp = lerp(A.exp, B.exp, t);
 }
+// 겨울엔 일출이 늦어(07:40경) 태양 고도만 보면 05:00~07:30 이 계속 '밤'이 된다 → 오전(am)에는 시각 하한을 둔다.
+// 시안 §1-3 새벽 05:00~06:30 = 팔레트 고도 -6 (#2A3550 / #C9A6A0 계열). 4.5h 에서 서서히 올라 5.0~7.0h 는 -6 유지, 8.0h 까지 -1 로 이어 붙이고 실제 고도가 넘으면 그쪽을 쓴다.
+function dawnFloor(hour) {
+  if (hour < 4.5 || hour >= 9) return -99;
+  if (hour < 5.0) return lerp(-14, -6, sstep(4.5, 5.0, hour));
+  if (hour < 7.0) return -6;
+  return lerp(-6, -1, sstep(7.0, 8.0, hour));
+}
 function phaseOf(a, am) {
   if (a < -9) return 'night';
   if (am) return a < 4 ? 'dawn' : a < 22 ? 'morning' : 'day';
@@ -169,6 +177,7 @@ void main(){
   float md = dot(d,uMoonDir);
   col += vec3(0.45,0.55,0.95)*pow(max(md,0.),30.)*0.35*uMoon*cl;
   col = mix(col, vec3(1.0,0.98,0.92)*1.9, smoothstep(0.99948,0.99962,md)*uMoon*(1.-uCloud*0.75));
+  #ifndef ENVPASS
   if(uStars>0.001 && y>0.0){
     vec2 uv = vec2(atan(d.x,d.z), asin(clamp(y,-1.,1.)));
     vec2 g = vec2(uv.x*cos(uv.y), uv.y)*170.;
@@ -177,6 +186,10 @@ void main(){
     float s = step(0.985, r) * smoothstep(0.13,0.0,length(f)) * (0.65+0.35*sin(uTime*2.0+r*80.)) * (0.5+1.8*(r-0.985)/0.015);
     col += vec3(0.85,0.9,1.0)*s*uStars*smoothstep(0.0,0.2,y);
   }
+  #endif
+  #ifdef ENVPASS
+  col = mix(col, mix(uCloudDark, uCloudLit, 0.5), uCloud*0.55*smoothstep(-0.05,0.25,y)); // 환경광용: fbm 구름 대신 평균색(첫 로드 가볍게)
+  #else
   if(y>-0.02){
     vec2 p = d.xz/(max(y,0.0)+0.2)*0.5 + vec2(uTime*0.004, uTime*0.0016);
     float c = fbm(p*1.5), sh = fbm(p*1.5 + uSunDir.xz*0.12);
@@ -185,23 +198,24 @@ void main(){
     vec3 cc = mix(uCloudDark, uCloudLit, clamp(0.55 + (c-sh)*3.2, 0., 1.));
     col = mix(col, cc, cov*0.92);
   }
+  #endif
   gl_FragColor = vec4(col,1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
 
 /* ───────────────────────── 도시 건물 재질(창 격자·밤 불빛을 셰이더에서 생성) ───────────────────────── */
-function cityMaterial(U) {
+function cityMaterial(U) { // U.lit·litI·mist·mistH
   const m = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.62, metalness: 0.04 });
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.uLit = U.lit; sh.uniforms.uLitI = U.litI;
+    sh.uniforms.uLit = U.lit; sh.uniforms.uLitI = U.litI; sh.uniforms.uMist = U.mist; sh.uniforms.uMistH = U.mistH;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWP; varying vec3 vWN; varying vec3 vSeed;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         mat4 wm_ = modelMatrix * instanceMatrix; vWP = (wm_*vec4(position,1.0)).xyz; vWN = normalize(mat3(wm_)*normal); vSeed = wm_[3].xyz;`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-        varying vec3 vWP; varying vec3 vWN; varying vec3 vSeed; uniform float uLit; uniform float uLitI;
+        varying vec3 vWP; varying vec3 vWN; varying vec3 vSeed; uniform float uLit; uniform float uLitI; uniform vec3 uMist; uniform float uMistH;
         float h13(vec3 p){ p = fract(p*.1031); p += dot(p,p.zyx+31.32); return fract((p.x+p.y)*p.z); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 n_ = normalize(vWN); float side_ = 1.0 - step(0.5, abs(n_.y));
@@ -212,6 +226,9 @@ function cityMaterial(U) {
         float rnd_ = h13(vec3(cell_, dot(vSeed, vec3(1.0,0.37,0.11))));
         vec3 glass_ = mix(vec3(0.045,0.08,0.125), vec3(0.15,0.19,0.25), fract(rnd_*5.7));
         diffuseColor.rgb = mix(diffuseColor.rgb, glass_, win_*0.92);`)
+      .replace('#include <fog_fragment>', `#include <fog_fragment>
+        // 건물 밑동은 땅 안개에 묻힌다(공중에 떠 보이지 않게): 높이 0~uMistH m 구간에서 땅·안개색으로 섞는다
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, uMist, (1.0 - smoothstep(0.0, uMistH, vWP.y)) * 0.93);`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.16, win_);')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.35, win_);')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
@@ -465,7 +482,7 @@ export function buildEnv(scene, renderer) {
   moveCars(0);
 
   /* ─── 도시(건너편 + 북쪽 스카이라인) ─── */
-  const UC = { lit: { value: 0 }, litI: { value: 1 } };
+  const UC = { lit: { value: 0 }, litI: { value: 1 }, mist: { value: new THREE.Color('#202838') }, mistH: { value: 34 } };
   const cityMat = cityMaterial(UC);
   const boxGeo = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
   const wall = ['#C9CCD0', '#B9B3A8', '#D8D2C6', '#9FA8B3', '#8D9AA8', '#7E93A8', '#C4BCAE', '#D5D9DE'].map(C);
@@ -537,9 +554,9 @@ export function buildEnv(scene, renderer) {
   /* ───────────────── 상태 ───────────────── */
   const sunState = { dir: new THREE.Vector3(0, 1, 0), alt: 30, am: true };
   const wx = { ...WX.clear }, wxT = { ...WX.clear };
-  let firstFrame = true, curSeason = '', snowCover = 0, wetness = 0, expo = 1, simClock = 0;
+  let nUpd = 0, envDone = false, firstFrame = true, curSeason = '', snowCover = 0, wetness = 0, expo = 1, simClock = 0;
   const gcol = { spring: C('#B8D98A'), summer: C('#7DB36A'), autumn: C('#C8B07A'), winter: C('#EEF1F4') };
-  const _c = new THREE.Color(), _fog = new THREE.Color(), _lit = new THREE.Color(), _dark = new THREE.Color(), _moon = C('#A8B8FF'), _snowNight = C('#5c6a92'), _white = C('#ffffff');
+  const _c = new THREE.Color(), _fog = new THREE.Color(), _lit = new THREE.Color(), _dark = new THREE.Color(), _moon = C('#A8B8FF'), _snowNight = C('#8795c2'), _white = C('#ffffff');
 
   function update(dt, t) {
     simClock += dt;
@@ -556,12 +573,12 @@ export function buildEnv(scene, renderer) {
     for (const k of Object.keys(wxT)) wx[k] = lerp(wx[k], wxT[k], kw);
 
     const S = sunAt(hour, doy); sunState.dir.copy(S.dir); sunState.alt = S.alt; sunState.am = S.am;
-    const a = S.alt;
-    samplePal(S.am ? PAL_AM : PAL_PM, a);
+    const a = S.alt, aPal = S.am ? Math.max(a, dawnFloor(hour)) : a; // 팔레트·시간대 이름은 aPal, 해·달 광량은 실제 고도 a
+    samplePal(S.am ? PAL_AM : PAL_PM, aPal);
     greyOut(P.top, wx.grey, lerp(lum(P.top), lum(P.bot), 0.55) * 1.0).multiplyScalar(1 - 0.28 * wx.grey);
     greyOut(P.bot, wx.grey * 0.8).multiplyScalar(1 - 0.1 * wx.grey);
     // ENV
-    ENV.hour = hour; ENV.phase = phaseOf(a, S.am); ENV.season = season; ENV.weather = weather;
+    ENV.hour = hour; ENV.phase = phaseOf(aPal, S.am); ENV.season = season; ENV.weather = weather;
     ENV.night = clamp(P.night + wx.grey * 0.14 * (1 - P.night));
 
     // 하늘 uniform
@@ -579,7 +596,7 @@ export function buildEnv(scene, renderer) {
 
     // 해·달 방향광
     const sunI = 3.6 * P.sunI * sstep(-2, 5, a) * wx.sun;
-    const moonI = 0.85 * sstep(0.0, 0.25, moonDir.y) * (1 - sstep(-9, -2, a)) * (1 - 0.55 * wx.cloud) * (1 - 0.78 * snowCover);
+    const moonI = 0.85 * sstep(0.0, 0.25, moonDir.y) * (1 - sstep(-9, -2, a)) * (1 - 0.55 * wx.cloud) * (1 - 0.45 * snowCover);
     const useSun = sunI >= moonI;
     const L = useSun ? S.dir : moonDir;
     _p.copy(L); _p.y = Math.max(_p.y, 0.15); _p.normalize();
@@ -599,15 +616,23 @@ export function buildEnv(scene, renderer) {
     renderer.toneMappingExposure = expo;
 
     // 환경광(PMREM)
-    refreshEnv(firstFrame, simClock);
+    if (!envRT && nUpd === 0) { // 임시 환경광: 단색 하늘을 아주 싸게 구워 두고(셰이더 컴파일 1회 방지), 진짜 하늘 PMREM 은 첫 프레임 뒤로 미룬다
+      const ts = new THREE.Scene(); ts.add(new THREE.Mesh(new THREE.SphereGeometry(10, 8, 6), new THREE.MeshBasicMaterial({ color: P.bot.clone().lerp(P.top, 0.4).multiplyScalar(0.6), side: THREE.BackSide })));
+      envRT = pmrem.fromScene(ts, 0.04, 0.1, 50); scene.environment = envRT.texture;
+    }
+    if (++nUpd >= 3 && !envDone) { envDone = true; refreshEnv(true, simClock); } else if (envDone) refreshEnv(false, simClock); // 첫 프레임에는 PMREM 을 만들지 않고 둘째 프레임으로 미룸(첫 화면 지연 감소)
 
     // 계절
     if (season !== curSeason) { curSeason = season; applyTrees(season); }
     const snowT = weather === 'snow' ? 0.95 : season === 'winter' ? 0.85 : 0;
     snowCover = firstFrame ? snowT : lerp(snowCover, snowT, Math.min(1, dt * 0.6));
     wetness = firstFrame ? wx.wet : lerp(wetness, wx.wet, Math.min(1, dt * 0.5));
-    _c.copy(gcol[season]).lerp(gcol.winter, snowCover * (season === 'winter' ? 0.0 : 1)).multiplyScalar((1 - snowCover * 0.15) * 0.82 * (1 - 0.25 * wetness)); _c.lerp(_snowNight, ENV.night * 0.55 * snowCover).multiplyScalar(1 - 0.3 * ENV.night * snowCover);
-    grass.color.copy(_c); grass.roughness = lerp(0.95, 0.55, wetness);
+    _c.copy(gcol[season]).lerp(gcol.winter, snowCover * (season === 'winter' ? 0.0 : 1)).multiplyScalar((1 - snowCover * 0.15) * 0.82 * (1 - 0.25 * wetness)); _c.lerp(_snowNight, ENV.night * 0.5 * snowCover).multiplyScalar(1 - 0.08 * ENV.night * snowCover);
+    grass.color.copy(_c); grass.emissive.copy(_snowNight).multiplyScalar(0.075 * snowCover * ENV.night); // 밤 눈밭: 달빛만으론 먹색이 되어 은은한 반사광을 더한다
+    // 도시 건물 밑동 안개색(화면 색공간): 땅 색을 밝기에 맞춰 굽고 하늘 지평선색을 섞는다 → 밑동이 땅·안개에 녹는다
+    UC.mist.value.copy(_c).multiplyScalar(lerp(1.1, 0.5, ENV.night)).add(grass.emissive).multiplyScalar(1.0).convertLinearToSRGB().lerp(_fog, 0.35 + 0.2 * wx.fog / 2.5);
+    UC.mistH.value = 30 + 20 * (wx.fog - 1) / 1.5 + 10 * ENV.night;
+    grass.roughness = lerp(0.95, 0.55, wetness);
     for (const m of [plazaM, walkM, bikeM]) m.roughness = lerp(m === bikeM ? 0.75 : 0.55, 0.22, wetness);
     roadM.roughness = lerp(0.82, 0.3, wetness);
     plazaM.color.set('#DAD6CD').lerp(_white, snowCover * 0.55).multiplyScalar(1 - 0.12 * wetness);

@@ -6,6 +6,7 @@
 // 방 고르기: 투명 구역 상자(userData.room = '방 이름')를 둔다. root.userData.rooms 에 중심 좌표 목록.
 import { THREE, Q, MAT, onFrame, ENV } from '../core.js';
 import { mergeGeometries } from '../vendor/jsm/utils/BufferGeometryUtils.js';
+import { makeActor, actorPose, ROLES, SIT_HIP } from '../lib/char.js';
 
 const H = 3.55;            // 벽 높이(층고 3.6, 위 천장과 겹치지 않게)
 const T = 0.12;            // 벽 두께
@@ -299,21 +300,11 @@ export function buildExec() {
       put('vc', new THREE.BoxGeometry(0.46, 0.46, 0.05), 0, 0.74, -0.22, -0.1, 0, 0, '#7E6A55');
     });
   }
-  // 앉은 사람(단순 모양, 꼭짓점 색). 앞 = +z
-  function person(x, z, ry, shirt, { skin = '#E2B993', hair = '#1E1A18', pants = '#2B2E36', arms = 'table' } = {}) {
-    at(x, 0, z, ry, () => {
-      bx('vc', 0.36, 0.14, 0.46, 0, 0.46, 0.08, pants);
-      for (const s of [-1, 1]) { bx('vc', 0.12, 0.46, 0.13, s * 0.09, 0.02, 0.3, pants); bx('vcs', 0.11, 0.07, 0.24, s * 0.09, 0, 0.36, '#17181B'); }
-      limb('vc', [0, 0.7, -0.08], [0, 1.02, -0.07], 0.165, shirt);
-      cy('vc', 0.05, 0.055, 0.1, 0, 1.15, -0.06, skin, 8);
-      put('vc', new THREE.SphereGeometry(0.11, SEGS, SEGS - 2), 0, 1.33, -0.05, 0, 0, 0, skin);
-      put('vc', new THREE.SphereGeometry(0.118, SEGS, SEGS - 2, 0, PI * 2, 0, PI * 0.55), 0, 1.345, -0.065, -0.25, 0, 0, hair);
-      for (const s of [-1, 1]) {
-        const sh = [s * 0.2, 1.1, -0.08], el = arms === 'table' ? [s * 0.23, 0.86, 0.04] : [s * 0.24, 0.84, -0.06], hd = arms === 'table' ? [s * 0.16, 0.8, 0.3] : [s * 0.2, 0.62, 0.12];
-        limb('vc', sh, el, 0.055, shirt); limb('vc', el, hd, 0.047, shirt);
-        bx('vc', 0.07, 0.05, 0.09, hd[0], hd[1] - 0.025, hd[2] + 0.04, skin);
-      }
-    });
+  // 앉은 사람: lib/char.js 3등신 캐릭터(역할 ROLES). 앞 = +z, 의자 앉는 면 0.46. 정적 자세(setPose 한 번).
+  function person(x, z, ry, shirt, { role = 'STAFF', skin, hair, pants, arms = 'table' } = {}) {
+    const l = ROLES[role](shirt); if (skin) l.skin = skin; if (hair) l.hair = hair; if (pants) l.pants = pants;
+    const a = makeActor(l, hi ? 'high' : 'mobile');
+    a.position.set(x, 0.46 + 0.06 - SIT_HIP, z); a.rotation.y = ry; actorPose(a, arms === 'table' ? 'type' : 'sit', 0); root.add(a);
   }
   function screen(name, w, h, x, y, z, ry) {
     at(x, y, z, ry, () => { put('frame', new THREE.BoxGeometry(w + 0.06, h + 0.06, 0.03), 0, 0, -0.02); atlas('scr', name, w, h, 0, 0, 0.001); });
@@ -397,8 +388,8 @@ export function buildExec() {
   screen('meet', 3.0, 1.6, -4.88, 1.65, 1.6, PI / 2);
   at(4.72, 0, 1.6, -PI / 2, () => { bx('walnut', 2.4, 0.7, 0.45, 0, 0.05, 0); bx('gold', 2.4, 0.05, 0.05, 0, 0, 0.18); cy('vcs', 0.09, 0.06, 0.36, -0.7, 0.75, 0, '#1E1F22', 12); plant(0.6, 0, 'bush', 0.5, 'gold', 0.75); });
   plant(-4.5, 3.55, 'tall', 0.95); plant(4.4, 3.55, 'tall', 0.95);
-  person(-1.6, 0.42, 0, '#2C3B55'); person(0.32, 0.42, 0, '#F2EFE9', { skin: '#D9AE8A' }); person(2.24, 0.42, 0, '#6B7A8F', { hair: '#3A2A20' });
-  person(-0.64, 2.78, PI, '#1E1F22', { skin: '#C99673' }); if (hi) person(1.28, 2.78, PI, '#C9B79C', { hair: '#3A2A20', pants: '#3A3A40' });
+  person(-1.6, 0.42, 0, '#2C3B55', { role: 'HEAD' }); person(0.32, 0.42, 0, '#F2EFE9', { role: 'MGR' }); person(2.24, 0.42, 0, '#6B7A8F', { role: 'LEAD' });
+  person(-0.64, 2.78, PI, '#1E1F22', { role: 'MGR' }); if (hi) person(1.28, 2.78, PI, '#C9B79C', { role: 'STAFF2', pants: '#3A3A40' });
 
   // ───────── CEO 비서팀 안내 데스크 (엘리베이터 홀 앞) ─────────
   at(0, 0, -1.85, 0, () => {
@@ -412,7 +403,7 @@ export function buildExec() {
     at(0.6, 1.12, 0.3, PI, () => { put('pend', new THREE.BoxGeometry(0.58, 0.34, 0.02), 0, 0, -0.012, -0.22, 0, 0); atlas('scr', 'recepMon', 0.54, 0.3, 0, 0, 0.0, 0, -0.22); });
   });
   meetChair(0.0, -1.2, PI, '#2C2B2E');
-  person(0.0, -1.2, PI, '#2C3B55', { skin: '#E8C4A6', hair: '#2A1F1A' });
+  person(0.0, -1.2, PI, '#2C3B55', { role: 'SEC' });
   plant(-2.6, -1.4, 'tall', 0.8); plant(2.6, -1.4, 'bush', 0.75);
 
   // ───────── 전략실 (4인) ─────────
@@ -421,7 +412,7 @@ export function buildExec() {
     bx('vcs', 0.3, 0.01, 0.22, 0.25, 0.752, 0.2, '#EDEBE6', 0.4);
   });
   [[0, -1.2, 0], [0, 1.2, PI], [-1.2, 0, PI / 2], [1.2, 0, -PI / 2]].forEach(([dx, dz, ry]) => meetChair(-8.4 + dx, -5.4 + dz, ry, '#8A8F98'));
-  if (hi) person(-8.4, -6.6, 0, '#3E5A47'); if (hi) person(-7.2, -5.4, -PI / 2, '#F2EFE9', { skin: '#D9AE8A', hair: '#3A2A20' });
+  if (hi) person(-8.4, -6.6, 0, '#3E5A47', { role: 'STAFF2' }); if (hi) person(-7.2, -5.4, -PI / 2, '#F2EFE9', { role: 'LEAD' });
   screen('strat', 2.2, 1.2, -8.4, 1.6, -7.68, 0);
   bx('vc', 1.6, 1.0, 0.03, -11.0, 1.1, -5.4, '#F7F7F4', PI / 2); bx('frame', 1.64, 0.03, 0.06, -10.98, 1.08, -5.4, null, PI / 2);
   plant(-11.3, -3.5, 'tall', 0.9); plant(-5.6, -7.4, 'bush', 0.8); plant(-4.2, -7.3, 'tall', 0.95);
@@ -433,7 +424,7 @@ export function buildExec() {
   at(10.6, 0.15, -3.95, -PI / 2, () => { bx('walnut', 0.6, 1.05, 0.45, 0, 0, 0); bx('gold', 0.62, 0.04, 0.47, 0, 1.05, 0); bx('gold', 0.6, 0.04, 0.02, 0, 0.5, 0.23); cy('frame', 0.006, 0.006, 0.3, 0.15, 1.08, 0.1, null, 4); });
   const rowsX = [9.3, 8.45, 7.6, 6.75, 5.9, 5.05], seatsZ = [-7.25, -6.5, -5.75, -4.6, -3.85];
   rowsX.forEach((x) => seatsZ.forEach((z) => confChair(x, z, PI / 2)));
-  if (hi) person(8.45, -6.5, PI / 2, '#7A2E2A', { arms: 'lap' }); if (hi) person(7.6, -4.6, PI / 2, '#2C3B55', { arms: 'lap', skin: '#D9AE8A' });
+  if (hi) person(8.45, -6.5, PI / 2, '#7A2E2A', { role: 'STAFF', arms: 'lap' }); if (hi) person(7.6, -4.6, PI / 2, '#2C3B55', { role: 'STAFF2', arms: 'lap' });
   plant(11.4, -7.5, 'tall', 0.95); plant(11.4, -3.35, 'bush', 0.8);
 
   // ───────── 테라스 위 물건 (데크·난간은 building.js) ─────────

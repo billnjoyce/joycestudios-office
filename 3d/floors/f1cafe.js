@@ -6,6 +6,7 @@
 // 사람·자동문·계절 소품만 따로 움직인다. 지표 전광판은 정적 문구만(실제 숫자 없음).
 import { THREE, Q, mat, onFrame, ENV, floorH } from '../core.js';
 import { mergeGeometries } from '../vendor/jsm/utils/BufferGeometryUtils.js';
+import { makeActor, actorPose, visitorCfg, CHAR_S, SIT_HIP } from '../lib/char.js';
 
 /* ───────────── 공용 도우미 (f1cafe.js · f2arts.js 에 같은 코드 — 파일끼리 import 하지 않음) ───────────── */
 const TMP = { m: new THREE.Matrix4(), q: new THREE.Quaternion(), e: new THREE.Euler(), s: new THREE.Vector3(), p: new THREE.Vector3(), c: new THREE.Color(), b: new THREE.Vector3() };
@@ -41,7 +42,8 @@ class Kit {
     (this.b[key] ||= []).push(geo); return geo;
   }
   // box·cyl 은 y = 밑면, sph·pl 은 y = 가운데
-  box(w, h, d, c, x, y, z, o) { return this.put(new THREE.BoxGeometry(w, h, d), c, x, y + h / 2, z, o); }
+  // low: 부피 0.004㎥ 미만 잔 소품은 생략(삼각형 예산 12.5k). 발광·화면·유리·빛 웅덩이는 유지.
+  box(w, h, d, c, x, y, z, o) { if (Q.level === 'low' && w * h * d < 0.006 && !(o && /^(e|scr|gl|pool)$/.test(o.b || ''))) return null; return this.put(new THREE.BoxGeometry(w, h, d), c, x, y + h / 2, z, o); }
   // low(모바일): 원기둥·구의 분할을 줄여 삼각형을 절반 가까이로
   cyl(rt, rb, h, c, x, y, z, o = {}) { const sg = o.seg || 10, seg = Q.level === 'low' ? Math.max(5, Math.round(sg * 0.55)) : sg; return this.put(new THREE.CylinderGeometry(rt, rb, h, seg, 1, !!o.open), c, x, y + h / 2, z, o); }
   sph(r, c, x, y, z, o = {}) { const lo = Q.level === 'low', ws = o.ws || 10, hs = o.hs || 6; return this.put(new THREE.SphereGeometry(r, lo ? Math.max(4, Math.round(ws * 0.6)) : ws, lo ? Math.max(3, Math.round(hs * 0.6)) : hs, 0, Math.PI * 2, 0, o.th || Math.PI), c, x, y, z, o); }
@@ -171,69 +173,15 @@ function countMats(G) { const s = new Set(); G.traverse((o) => { if (o.isMesh) s
 const SKIN = ['#F3D2B5', '#E8BE98', '#D6A27A', '#F7DCC6'];
 const HAIR = ['#2A211C', '#4A3326', '#1C1C1F', '#6B4A33', '#8C6A4F'];
 const CLOTH = { beige: '#CDB89A', gray: '#8E9196', navy: '#2F3B57', olive: '#6E7350', cream: '#EDE6D8', brown: '#7B5A44', denim: '#4D5F7A', charcoal: '#3A3C40' };
-function part(fn, M, shadow) { const K = new Kit(); fn(K); const g = new THREE.Group(); for (const { m } of K.mesh({ m: M }, shadow)) g.add(m); return g; }
-function makePerson(o, M) {
-  const shadow = Q.level === 'high';
-  const root = new THREE.Group(), skin = o.skin || SKIN[0], hair = o.hair || HAIR[0], top = o.shirt, pants = o.pants || CLOTH.charcoal;
-  const body = part((K) => {
-    K.box(0.31, 0.14, 0.2, pants, 0, 0.72, 0);
-    K.cyl(0.165, 0.15, 0.5, top, 0, 0.8, 0, { seg: 8, sz: 0.72 });
-    K.cyl(0.12, 0.165, 0.05, top, 0, 1.3, 0, { seg: 8, sz: 0.72 });
-    if (o.coat) K.cyl(0.18, 0.2, 0.62, o.coat, 0, 0.66, 0, { seg: 8, sz: 0.76 });
-    if (o.skirt) K.cyl(0.17, 0.25, 0.34, o.skirt, 0, 0.44, 0, { seg: 8, sz: 0.8 });
-    if (o.apron) { K.box(0.3, 0.6, 0.02, o.apron, 0, 0.62, 0.118); K.box(0.04, 0.3, 0.02, o.apron, -0.1, 1.05, 0.11); K.box(0.04, 0.3, 0.02, o.apron, 0.1, 1.05, 0.11); }
-    if (o.scarf) K.cyl(0.11, 0.13, 0.08, o.scarf, 0, 1.28, 0, { seg: 8 });
-    K.cyl(0.05, 0.055, 0.1, skin, 0, 1.3, 0, { seg: 6 });
-    K.sph(0.155, skin, 0, 1.53, 0, { ws: 9, hs: 6 });
-    for (const s of [-1, 1]) K.box(0.026, 0.04, 0.01, '#1B1D24', s * 0.055, 1.5, 0.148);
-    K.sph(0.166, hair, 0, 1.545, -0.012, { ws: 9, hs: 3, th: Math.PI * 0.56 });
-    K.box(0.27, 0.05, 0.07, hair, 0, 1.63, 0.11, { rx: 0.55 });
-    if (o.style === 1) { K.box(0.29, 0.36, 0.08, hair, 0, 1.24, -0.11); for (const s of [-1, 1]) K.box(0.05, 0.3, 0.12, hair, s * 0.15, 1.3, -0.02); }
-    if (o.style === 2) K.sph(0.075, hair, 0, 1.72, -0.09, { ws: 8, hs: 6 });
-    if (o.style === 3) { K.cyl(0.17, 0.17, 0.08, o.capColor || '#3A3C40', 0, 1.62, 0, { seg: 12 }); K.box(0.22, 0.02, 0.12, o.capColor || '#3A3C40', 0, 1.63, 0.16); }
-    if (o.glasses) for (const s of [-1, 1]) K.box(0.07, 0.04, 0.008, '#2A2C33', s * 0.058, 1.49, 0.158);
-    if (o.bag) K.box(0.08, 0.34, 0.24, o.bag, 0.19, 0.78, 0);
-    if (o.extra) o.extra(K);
-  }, M, shadow);
-  root.add(body);
-  const u = root.userData; u.hip = []; u.knee = []; u.arm = []; u.body = body;
-  for (const s of [-1, 1]) {
-    const hip = new THREE.Group(); hip.position.set(s * 0.085, 0.82, 0); root.add(hip);
-    hip.add(part((K) => K.cyl(0.066, 0.058, 0.42, o.skirt ? skin : pants, 0, -0.42, 0, { seg: 6, open: true }), M, shadow));
-    const knee = new THREE.Group(); knee.position.y = -0.4; hip.add(knee);
-    knee.add(part((K) => { K.cyl(0.056, 0.048, 0.36, o.skirt ? skin : pants, 0, -0.38, 0, { seg: 6, open: true }); K.box(0.1, 0.06, 0.2, o.shoe || '#24262B', 0, -0.42, 0.035); }, M, shadow));
-    const arm = new THREE.Group(); arm.position.set(s * 0.205, 1.27, 0); root.add(arm);
-    arm.add(part((K) => { K.cyl(0.05, 0.044, 0.46, o.coat || top, 0, -0.46, 0, { seg: 6, open: true }); K.sph(0.045, skin, 0, -0.5, 0, { ws: 5, hs: 3 }); }, M, shadow));
-    u.hip.push(hip); u.knee.push(knee); u.arm.push(arm);
-  }
-  u.ph = Math.random() * 10; return root;
+// 사람: lib/char.js 의 3등신 캐릭터(makeActor). low 는 'mobile' 가벼운 판. 방문객이라 이름표·본부 색 없음(visitorCfg).
+const LOW_PEOPLE = 4;
+let heroLeft = 0; // 삼각형 예산: 처음 6명만 고화질, 나머지는 가벼운 판
+function makePerson(o) {
+  return makeActor(visitorCfg(o), Q.level === 'high' && heroLeft-- > 0 ? 'high' : 'mobile', CHAR_S, { ph: Math.random() * 10 });
 }
-// 자세: stand | sit | walk | type | talk | cup | work | listen | look | play | paint | write | read | sing
-function pose(p, name, t) {
-  const u = p.userData, k = t + u.ph, b = u.body;
-  for (let i = 0; i < 2; i++) { u.hip[i].rotation.set(0, 0, 0); u.knee[i].rotation.set(0, 0, 0); u.arm[i].rotation.set(0, 0, 0.06 * (i ? -1 : 1)); }
-  b.position.y = 0; b.rotation.set(0, 0, 0);
-  const sit = ['sit', 'type', 'talk', 'cup', 'listen', 'play', 'write', 'read'].includes(name);
-  if (sit) for (let i = 0; i < 2; i++) { u.hip[i].rotation.x = -1.45; u.knee[i].rotation.x = 1.4; }
-  if (name === 'walk') {
-    const a = Math.sin(k * 6.5) * 0.55;
-    u.hip[0].rotation.x = a; u.hip[1].rotation.x = -a; u.knee[0].rotation.x = Math.max(0, a) * 0.9; u.knee[1].rotation.x = Math.max(0, -a) * 0.9;
-    u.arm[0].rotation.x = -a * 0.8; u.arm[1].rotation.x = a * 0.8; b.position.y = Math.abs(Math.cos(k * 6.5)) * 0.025;
-  }
-  if (name === 'type') { u.arm[0].rotation.x = -1.15 + Math.sin(k * 14) * 0.06; u.arm[1].rotation.x = -1.15 + Math.sin(k * 14 + 2) * 0.06; }
-  if (name === 'write') { u.arm[1].rotation.x = -1.1 + Math.sin(k * 5) * 0.05; u.arm[1].rotation.z = Math.sin(k * 3) * 0.08; u.arm[0].rotation.x = -0.95; b.rotation.x = 0.12; }
-  if (name === 'read') { u.arm[0].rotation.x = -1.25; u.arm[1].rotation.x = -1.25; u.arm[0].rotation.z = -0.3; u.arm[1].rotation.z = 0.3; b.rotation.x = 0.08; }
-  if (name === 'play') { u.arm[0].rotation.x = -1.05 + Math.sin(k * 9) * 0.1; u.arm[1].rotation.x = -1.05 + Math.sin(k * 8 + 1) * 0.1; u.arm[0].rotation.z = Math.sin(k * 1.3) * 0.15; u.arm[1].rotation.z = Math.sin(k * 1.1) * 0.15; b.rotation.z = Math.sin(k * 1.2) * 0.04; }
-  if (name === 'talk') { u.arm[1].rotation.x = -0.7 - Math.max(0, Math.sin(k * 1.7)) * 0.5; u.arm[0].rotation.x = -0.5; b.rotation.y = Math.sin(k * 0.7) * 0.12; }
-  if (name === 'cup') { u.arm[1].rotation.x = -1.35 - Math.max(0, Math.sin(k * 0.6)) * 0.35; u.arm[1].rotation.z = 0.35; u.arm[0].rotation.x = -0.6; }
-  if (name === 'listen') { u.arm[0].rotation.x = -0.55; u.arm[1].rotation.x = -0.55; b.rotation.y = Math.sin(k * 0.5) * 0.08; }
-  if (name === 'work') { u.arm[0].rotation.x = -0.9 + Math.sin(k * 3) * 0.25; u.arm[1].rotation.x = -0.8 + Math.sin(k * 2.3 + 1) * 0.3; b.rotation.y = Math.sin(k * 0.4) * 0.35; }
-  if (name === 'paint') { u.arm[1].rotation.x = -1.6 + Math.sin(k * 2.2) * 0.25; u.arm[1].rotation.z = Math.sin(k * 1.4) * 0.3; u.arm[0].rotation.x = -0.7; }
-  if (name === 'sing') { u.arm[1].rotation.x = -1.5; u.arm[1].rotation.z = 0.5; u.arm[0].rotation.x = -0.3 - Math.max(0, Math.sin(k * 0.9)) * 0.9; b.rotation.y = Math.sin(k * 0.6) * 0.15; }
-  if (name === 'look') { u.arm[0].rotation.x = 0.1; u.arm[1].rotation.x = 0.1; b.rotation.y = Math.sin(k * 0.3) * 0.25; }
-  if (name === 'stand') b.position.y = Math.sin(k * 1.6) * 0.004;
-}
-const SEAT = 0.46, HIP = 0.82;
+// 자세: stand | sit | walk | type | talk | cup | work | listen | look | play | paint | write | read | sing  (lib setPose 가 처리)
+function pose(p, name, t) { actorPose(p, name === 'cup' ? 'sip' : name, t); }
+const SEAT = 0.46, HIP = SIT_HIP;   // 앉은 사람 엉덩이 높이(lib 3등신 기준)
 function seatY(h = SEAT) { return h + 0.06 - HIP; }
 function face(dx, dz) { return Math.atan2(dx, dz); }
 // 걷기: route = [[x, z, 머무는 초, 숨김(밖으로 나감), 머무는 동안 볼 방향], …]
@@ -387,7 +335,8 @@ export function buildCafe() {
   /* ── 출입 게이트 3 + 홀 유리 난간 ── */
   for (let i = 0; i < 4; i++) { const z = -2.95 + i * 0.63; K.box(0.9, 1.0, 0.16, C.steel, -3, 0, z, { b: 'k' }); K.box(0.86, 0.02, 0.12, '#4BD69C', -3, 1.0, z, { b: 'e' }); }
   for (let i = 0; i < 3; i++) for (const s of [-1, 1]) K.box(0.03, 0.75, 0.24, '#ffffff', -3 + s * 0.02, 0.25, -2.63 + i * 0.63 + s * 0.13, { b: 'gl' });
-  K.box(6, 1.0, 0.03, '#ffffff', 0, 0.05, -1.0, { b: 'gl' }); K.box(6, 0.05, 0.06, C.steel, 0, 1.05, -1.0, { b: 'k' });
+  // 엘리베이터 홀 앞 유리 난간: 가운데 2.4m 를 열어 홀↔로비 통행(박서준 걷기 시험 12/28)
+  for (const s of [-1, 1]) { K.box(1.8, 1.0, 0.03, '#ffffff', s * 2.1, 0.05, -1.0, { b: 'gl' }); K.box(1.8, 0.05, 0.06, C.steel, s * 2.1, 1.05, -1.0, { b: 'k' }); }
   K.box(0.03, 1.0, 2, '#ffffff', 3, 0.05, -2, { b: 'gl' }); K.box(0.06, 0.05, 2, C.steel, 3, 1.05, -2, { b: 'k' });
   sign('staff', 0.7, 0.18, -3.3, 1.35, -2, -Math.PI / 2, 'atlas');
   sign('floor', 2.4, 0.7, 0, 3.7, -2.95, 0);
@@ -460,10 +409,10 @@ export function buildCafe() {
   for (const x of [-1.35, -0.45, 0.45, 1.35]) { chair(K, x, 1.42, 0, C.frame, '#5E6B7D'); chair(K, x, 2.98, Math.PI, C.frame, '#5E6B7D'); }
   K.box(0.3, 0.02, 0.22, '#F4F1EA', -0.5, 0.78, 2.0, { ry: 0.2 }); K.box(0.32, 0.015, 0.22, '#3A3C40', 0.45, 0.78, 2.35, { ry: -0.3 }); cup(K, 1.3, 0.78, 2.0); cup(K, -1.3, 0.78, 2.4);
   // 창가 바(강을 본다) + 스툴 10
-  K.box(14.2, 0.05, 0.45, C.walnut, 4.6, 1.02, 6.2); for (let i = 0; i < 6; i++) K.box(0.06, 1.02, 0.06, C.frame, -2.3 + i * 2.8, 0, 6.3, { b: 'k' });
-  K.box(14.2, 0.03, 0.05, C.steel, 4.6, 0.28, 6.0, { b: 'k' });
-  for (let i = 0; i < 10; i++) stool(K, -1.8 + i * 1.4, 5.72);
-  cup(K, 1.0, 1.07, 6.15); cup(K, 6.6, 1.07, 6.2); cup(K, 9.4, 1.07, 6.12);
+  K.box(8.7, 0.05, 0.45, C.walnut, 7.35, 1.02, 6.2); for (let i = 2; i < 6; i++) K.box(0.06, 1.02, 0.06, C.frame, -2.3 + i * 2.8, 0, 6.3, { b: 'k' });   // 테라스 문(x ±2.2) 앞은 비움: 바는 x 3.0 부터
+  K.box(8.7, 0.03, 0.05, C.steel, 7.35, 0.28, 6.0, { b: 'k' });
+  for (let i = 4; i < 10; i++) stool(K, -1.8 + i * 1.4, 5.72);
+  cup(K, 6.6, 1.07, 6.2); cup(K, 9.4, 1.07, 6.12);
   K.box(0.34, 0.015, 0.24, '#3A3C40', 3.4, 1.07, 6.15); K.box(0.32, 0.22, 0.01, C.black, 3.4, 1.085, 6.27, { rx: -0.3, b: 'scr' });
   plant(K, 11.4, 6.0, 1.0); plant(K, -2.6, 6.0, 1.0);
 
@@ -504,15 +453,15 @@ export function buildCafe() {
   K.build(G, M, shadow);
 
   /* ── 사람: 앉음 · 줄 서기 · 걷기 (방문객 옷: 베이지·회색·네이비·올리브 계열) ── */
-  const P = [];
-  const add = (o, x, z, ry, act, y = 0) => { const p = makePerson(o, M.m); p.position.set(X(x), y, z); p.rotation.y = R(ry); G.add(p); const q = { p, act, rank: P.length }; P.push(q); return q; };
+  const P = []; heroLeft = 6;
+  // low: 보이지 않을 사람은 만들지 않는다(빈 그룹)
+  const add = (o, x, z, ry, act, y = 0) => { const p = low && P.length >= LOW_PEOPLE ? new THREE.Group() : makePerson(o); p.position.set(X(x), y, z); p.rotation.y = R(ry); G.add(p); const q = { p, act, rank: P.length }; P.push(q); return q; };
   const apron = { shirt: '#F4F1EA', pants: '#2B2E33', apron: '#5C3F2C' };
   add({ ...apron, skin: SKIN[0], hair: HAIR[0], style: 2 }, 9.3, -1.75, 0, 'work');                                                            // 0 바리스타
   add({ shirt: CLOTH.navy, pants: CLOTH.beige, skin: SKIN[1], hair: HAIR[2], glasses: true }, 3.4, 5.64, 0, 'type', seatY(0.76));                // 1 노트북 손님
   add({ shirt: CLOTH.beige, pants: CLOTH.navy, skin: SKIN[3], hair: HAIR[1], style: 1, skirt: CLOTH.olive }, 6.2 - 0.66, 3.3, Math.PI / 2, 'talk', seatY()); // 2 두 사람 손님
   add({ shirt: CLOTH.gray, pants: CLOTH.charcoal, skin: SKIN[2], hair: HAIR[0] }, 6.2 + 0.66, 3.3, -Math.PI / 2, 'cup', seatY());                // 3
-  const walkA = add({ shirt: CLOTH.olive, coat: '#9A8B70', pants: CLOTH.denim, skin: SKIN[0], hair: HAIR[3], scarf: '#C8553D',
-    extra: (k) => { k.cyl(0.04, 0.032, 0.12, '#F4F1EA', 0.27, 0.74, 0.1, { seg: 8 }); k.cyl(0.042, 0.042, 0.015, '#3A3C40', 0.27, 0.86, 0.1, { seg: 8 }); } }, DX, -7.5, 0, 'walk'); // 4 테이크아웃
+  const walkA = add({ shirt: CLOTH.olive, coat: '#9A8B70', pants: CLOTH.denim, skin: SKIN[0], hair: HAIR[3], scarf: '#C8553D', cup: true }, DX, -7.5, 0, 'walk'); // 4 테이크아웃
   add({ shirt: '#F4F1EA', coat: '#2F3B57', pants: '#2F3B57', skin: SKIN[3], hair: HAIR[1], style: 1, skirt: '#2F3B57' }, -7.2, -4.2, Math.PI, 'stand'); // 5 안내 데스크
   add({ ...apron, skin: SKIN[1], hair: HAIR[3], style: 3, capColor: '#5C3F2C' }, 5.6, -1.75, 0.15, 'work');                                      // 6 바리스타 2
   add({ shirt: CLOTH.cream, coat: CLOTH.gray, pants: CLOTH.charcoal, skin: SKIN[2], hair: HAIR[2], bag: '#3A3C40' }, -11.0, 2.2, Math.PI / 2, 'listen', seatY(0.52)); // 7 미팅 대기
@@ -521,10 +470,8 @@ export function buildCafe() {
   add({ shirt: CLOTH.beige, coat: CLOTH.brown, pants: CLOTH.charcoal, skin: SKIN[3], hair: HAIR[1], style: 1 }, 6.6, -0.12, Math.PI, 'stand');     // 10 주문 중
   add({ shirt: CLOTH.gray, coat: CLOTH.navy, pants: CLOTH.navy, skin: SKIN[2], hair: HAIR[0] }, -0.45, 1.36, 0, 'talk', seatY());                  // 11 단체 테이블(미팅)
   add({ shirt: CLOTH.cream, pants: CLOTH.olive, skin: SKIN[0], hair: HAIR[3], style: 1, skirt: CLOTH.olive }, 0.45, 3.04, Math.PI, 'listen', seatY()); // 12
-  const walkB = add({ shirt: '#3E5C46', pants: CLOTH.charcoal, skin: SKIN[1], hair: HAIR[2], style: 3, capColor: '#3E5C46', shoe: '#1B1D21',
-    extra: (k) => k.box(0.32, 0.24, 0.28, '#C7A77A', 0, 0.95, 0.26) }, DX, -7.5, 0, 'walk');                                                     // 13 배달 기사
-  for (const q of [walkA, walkB]) { q.p.userData.armFix = true; }
-  // 걷는 손님 경로 (설계 좌표 → 실제 좌표)
+  const walkB = add({ shirt: '#3E5C46', pants: CLOTH.charcoal, skin: SKIN[1], hair: HAIR[2], style: 3, capColor: '#3E5C46', parcel: '#C7A77A' }, DX, -7.5, 0, 'walk');                                                     // 13 배달 기사
+    // 걷는 손님 경로 (설계 좌표 → 실제 좌표)
   const RT = (arr) => arr.map(([x, z, w, h, f, ps]) => [X(x), z, w, h, f === undefined ? undefined : R(f), ps]);
   const routeA = RT([[DX, -7.6, 0.01, 1], [DX, -6.0], [-4.3, -5.6], [-3.9, -2.0], [-2.6, -0.2], [5.7, 0.05, 6, 0, -Math.PI / 2 + 0.3], [3.0, -0.95, 5, 0, Math.PI], [-2.6, -0.2], [-3.9, -2.0], [-4.3, -5.6], [DX, -6.0], [DX, -7.6, 7, 1]]);
   const routeB = RT([[DX, -7.6, 3, 1], [DX, -6.0], [-7.4, -5.75, 7, 0, 0], [DX, -6.0], [DX, -7.6, 12, 1]]);
@@ -540,7 +487,7 @@ export function buildCafe() {
     nightLights(n); M.atlasE.emissiveIntensity = 0.45 + n * 0.55; fillA(n); fillB(n);
     if (e.season !== season) { season = e.season; const warm = season === 'spring' || season === 'summer'; umb.visible = warm; heat.visible = !warm; tree.visible = season === 'winter'; bigPlant.visible = season !== 'winter'; }
     if (!G.visible) return;
-    const lim = Math.min(crowd(e.hour ?? 12), low ? 5 : 99);
+    const lim = Math.min(crowd(e.hour ?? 12), low ? LOW_PEOPLE : 99);
     for (const q of P) { if (q.walker) continue; q.p.visible = q.rank < lim; if (q.p.visible) pose(q.p, q.act, t); }
     for (const w of walkers) { if (w.q.rank < lim) w.step(dt, t); else w.q.p.visible = false; }
     for (const d of doors) {
