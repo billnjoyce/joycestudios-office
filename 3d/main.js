@@ -16,14 +16,20 @@ if (!webglOK()) { document.body.classList.add('fallback'); status('이 기기는
 const mobile = matchMedia('(max-width: 820px)').matches || /Android|iPhone|iPad/.test(navigator.userAgent);
 const weak = (navigator.hardwareConcurrency || 4) <= 4 || (navigator.deviceMemory || 8) <= 4;
 Q.level = qs.get('q') || (mobile || weak ? 'low' : 'high');
+// 모바일 메모리 안전(대표 12/29 07:5x: 아이폰 Safari 반복 크래시) — 직전 실행이 10초 안에 죽었으면 안전 모드로 다시 연다
+let safe = qs.get('safe') === '1';
+// 살아 있는 동안 4초마다 표시를 갱신하고 정상 종료(pagehide)에는 지운다 → 표시가 12초 안쪽으로 남아 있으면 직전 실행이 언제 죽었든 비정상 종료 (QA S3-1)
+try { const b = +localStorage.getItem('o3d_boot') || 0; if (!qs.has('safe') && b && Date.now() - b < 12000) safe = true; const beat = () => localStorage.setItem('o3d_boot', String(Date.now())); beat(); setInterval(beat, 4000); addEventListener('pagehide', () => localStorage.removeItem('o3d_boot')); addEventListener('pageshow', (e) => { if (e.persisted) beat(); }); } catch {}
+if (safe) Q.level = 'low';
+Q.mobile = mobile; Q.safe = safe;
 
 const renderer = new THREE.WebGLRenderer({ antialias: Q.level === 'high', powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, Q.level === 'high' ? 2 : 1.5));
+renderer.setPixelRatio(Math.min(devicePixelRatio, safe ? 1 : mobile ? 1.25 : Q.level === 'high' ? 2 : 1.5));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = !mobile && !safe; // 모바일: 그림자 끔(그리기 2배·메모리)
 renderer.shadowMap.type = Q.level === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
 $('#view').appendChild(renderer.domElement);
 
@@ -107,7 +113,7 @@ const fb = $('#floors');
 for (let n = 10; n >= 1; n--) { const b = document.createElement('button'); b.dataset.f = n; b.textContent = n + 'F'; b.title = FLOORS[n].name; b.onclick = () => showFloor(n); fb.appendChild(b); }
 const all = document.createElement('button'); all.textContent = '전체'; all.onclick = () => showFloor(null); fb.appendChild(all);
 // 실내 PBR 재질(반서희 tex.js) — 층당 0.4~0.8초라 첫 화면 뒤로 미뤄 층마다 나눠 적용
-load('./tex.js', (m) => { const gs = Object.values(floorGroups); const step = () => { const g = gs.shift(); if (!g) return; try { m.upgradeFloor(g, { renderer }); } catch (e) { console.info('tex skip', e); } setTimeout(step, 30); }; setTimeout(step, 1500); });
+if (!safe) load('./tex.js', (m) => { const gs = Object.values(floorGroups); const step = () => { const g = gs.shift(); if (!g) return; try { m.upgradeFloor(g, { renderer }); } catch (e) { console.info('tex skip', e); } setTimeout(step, 30); }; setTimeout(step, 1500); });
 await load('./signs.js', (m) => m.buildSigns(floorGroups, Q, camera)); // 구역 표지판 (대표 21:4x)
 await load('./desks.js', (m) => m.buildDesks(floorGroups, Q, camera)); // 책상 명패 (대표 21:5x)
 await load('./metrics.js', (m) => m.setupMetrics({ scene, floorGroups, camera, Q })); // 실시간 지표 (대표 22:1x)
@@ -120,6 +126,27 @@ if (qs.has('f')) showFloor(+qs.get('f'));
 function hud() { const p = { dawn: '새벽', morning: '아침', day: '낮', sunset: '노을', night: '밤' }[ENV.phase] || ''; const s = { spring: '봄', summer: '여름', autumn: '가을', winter: '겨울' }[ENV.season] || ''; const w = { clear: '맑음', cloudy: '흐림', rain: '비', snow: '눈' }[ENV.weather] || ''; $('#clock').textContent = `${s} · ${p} · ${w}`; }
 
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); composer?.setSize(innerWidth, innerHeight); fx?.setSize?.(innerWidth, innerHeight); });
+
+// 모바일: 큰 그림(캔버스) 텍스처를 첫 업로드 전에 줄이고 원본 캔버스 메모리를 놓는다 (실측 369MB → 약 1/4)
+function shrinkTextures(root, scale, minDim) {
+  const done = new Set(); let before = 0, after = 0;
+  root.traverse((o) => {
+    if (!o.material || /^metrics_/.test(o.name)) return; // 전광판은 계속 다시 그리므로 제외
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) for (const k in m) {
+      const t = m[k]; if (!t || !t.isTexture || !t.source) continue;
+      const src = t.source, img = src.data; if (done.has(src) || !img || !img.width || !(img instanceof HTMLCanvasElement)) continue;
+      done.add(src); const w = img.width, h = img.height; before += w * h;
+      if (Math.max(w, h) <= minDim) { after += w * h; continue; }
+      const nw = Math.max(4, Math.round(w * scale)), nh = Math.max(4, Math.round(h * scale));
+      const c = document.createElement('canvas'); c.width = nw; c.height = nh; const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, nw, nh);
+      src.data = c; src.needsUpdate = true; img.width = img.height = 0; after += nw * nh;
+      t.anisotropy = Math.min(t.anisotropy || 1, 2);
+    }
+  });
+  console.info('[3d] 텍스처 축소', { MB_before: Math.round(before * 5.3 / 1e6), MB_after: Math.round(after * 5.3 / 1e6) });
+}
+if (mobile || safe) { try { shrinkTextures(scene, safe ? 0.35 : 0.5, safe ? 256 : 384); } catch (e) { console.warn('[3d] 텍스처 축소 실패', e); } }
+if (safe) status('가벼운 화면으로 열었습니다');
 
 const clock = new THREE.Clock(); let acc = 0;
 renderer.setAnimationLoop(() => {
