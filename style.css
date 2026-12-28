@@ -1,4 +1,4 @@
-:root{--bg:#10131c;--card:#1a1f2e;--card2:#222940;--ink:#e8ebf5;--sub:#97a0bb;--line:#2d3552;--acc:#6ea8ff;--gold:#ffcf5c;--up:#ff5d6c;--down:#4d8dff}
+:root{--bg:#10131c;--card:#1a1f2e;--card2:#222940;--ink:#e8ebf5;--sub:#a7afc8;--line:#2d3552;--acc:#6ea8ff;--gold:#ffcf5c;--up:#ff5d6c;--down:#6aa3ff}
 *{box-sizing:border-box;margin:0;padding:0}[hidden]{display:none!important}
 html,body{height:100%}body{background:var(--bg);color:var(--ink);font:13px/1.55 -apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;display:flex;flex-direction:column;overflow:hidden}
 button{font:inherit;color:var(--ink);background:var(--card2);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer}
@@ -56,3 +56,17 @@ details.sec>summary{cursor:pointer;min-height:44px;display:flex;align-items:cent
 #directBox button:disabled{opacity:.4;cursor:not-allowed}
 #panel button[data-slotback],#panel button.gold{min-height:44px}
 .gum{border-bottom:1px solid var(--line);padding:8px 0;overflow-wrap:anywhere}.gk{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-top:4px}.gk>span{background:var(--card2);border-radius:6px;padding:5px 6px;border:1px solid transparent}.gk>span.on{border-color:var(--acc)}.gk small{display:block;color:var(--sub);font-size:11px}.gk small.warn{color:var(--gold)}.gk b{font:700 14px ui-monospace,Menlo,monospace}
+
+/* 콘솔 고도화(APP-200): 탭 가로 밀기 · 전체 검색 · 지표 카드 · 선그래프 · 상태 꼬리표 · 갱신 표시 */
+.gs{padding:8px 8px 0}.gs input{width:100%;min-height:40px;background:#0d111d;border:1px solid var(--line);color:var(--ink);border-radius:6px;padding:6px 10px;font:inherit}
+#tabs{overflow-x:auto;scrollbar-width:thin;-webkit-overflow-scrolling:touch;scroll-snap-type:x proximity}#tabs button{flex:0 0 auto;min-width:52px;min-height:36px;padding:5px 9px;scroll-snap-align:start}
+.kcs{display:grid;grid-template-columns:1fr 1fr;gap:6px}.kc{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:9px;min-width:0}
+.kc>span{color:var(--sub);font-size:11.5px;display:block}.kc>b{display:block;font:800 19px ui-monospace,Menlo,monospace;margin:2px 0 4px;color:var(--ink)}.kc small{display:block;color:var(--sub);font-size:11px;margin-top:3px;overflow-wrap:anywhere}
+.kc em,.cmpt em{font-style:normal;font-weight:700}.kc em.up,.cmpt em.up{color:var(--up)}.kc em.down,.cmpt em.down{color:var(--down)}.kc em.flat,.cmpt em.flat{color:var(--gold)}
+svg.line{background:#0d111d;border-radius:8px;margin:2px 0 4px}svg.line path{fill:none;stroke:var(--acc);stroke-width:2}svg.line circle{fill:var(--gold)}svg.line .gl{stroke:var(--line);stroke-width:1}
+.cmpt{width:100%;border-collapse:collapse;font-size:12px;margin:4px 0 8px}.cmpt th{text-align:left;color:var(--sub);font-weight:400;padding:3px 4px;border-bottom:1px solid var(--line)}.cmpt td{text-align:right;padding:3px 4px;border-bottom:1px solid var(--line)}.cmpt small{color:var(--sub);margin-left:4px}
+.chips .sep{width:1px;background:var(--line);margin:0 2px}
+.tag.st.ok{background:#1f6b45;color:#fff}.tag.st.bad{background:#8a2333;color:#fff}.tag.st.warn{background:#7a5a00;color:#fff}
+.fresh{font-size:11.5px;color:var(--sub);background:#0d111d;border:1px solid var(--line);border-radius:6px;padding:5px 8px;margin:6px 8px 0}.fresh b{color:var(--ink)}.fresh.old{border-color:var(--gold);color:var(--gold)}
+details.row>summary{cursor:pointer;list-style:none;min-height:36px}details.row>summary::-webkit-details-marker{display:none}
+@media (max-width:860px){#tabs{display:flex;grid-template-columns:none}.kcs{grid-template-columns:1fr}.kc>b{font-size:22px}aside{width:auto}}

@@ -4,7 +4,9 @@ const isMetric = x => x && typeof x === "object" && !Array.isArray(x) && "v" in 
 const hasValue = m => isMetric(m) && m.v !== null && m.v !== undefined;
 /* 값의 범위를 바꾸는 사유(reason)는 값 옆에 늘 함께 보인다. 결제액만 담긴 값은 짧고 눈에 띄게 */
 const PAY_ONLY = /인앱 결제만/;
-const why = m => !isMetric(m) || !m.reason ? "" : PAY_ONLY.test(m.reason) ? "결제만·광고 미반영" : fromApp(m) ? String(m.reason).replace(/^추정\(앱 기록\):\s*/, "") : m.reason;
+/* 자료 설명의 「전사 합계 아님」은 화면에서 「확인된 부분합」으로 부른다(C1과 같은 이름) */
+const partName = s => /전사 합계 아님/.test(s || "") ? String(s).replace(/\s*·?\s*전사 합계 아님/g, "").replace(/부분 합계/g, "확인된 부분합") || "확인된 부분합" : s;
+const why = m => !isMetric(m) || !m.reason ? "" : /전사 합계 아님/.test(m.reason) ? partName(m.reason) : PAY_ONLY.test(m.reason) ? "결제만·광고 미반영" : fromApp(m) ? String(m.reason).replace(/^추정\(앱 기록\):\s*/, "") : m.reason;
 const whyTag = m => why(m) ? `<small class="${PAY_ONLY.test(m.reason) ? "warn" : ""}">${esc(why(m))}</small>` : "";
 const STATUS = {measured: "실측", estimated: "추정", expected: "예상", stale: "미갱신", unknown: "확인 필요"};
 /* 앱 자체 기록으로 채운 칸(method app_record)은 「추정(앱 기록)」이라 적고, 원래 칸(official) 값을 함께 보인다 */
@@ -18,7 +20,7 @@ const metricText = m => {
   if (minus) return minus + (m.unit === "KRW" ? "₩" + n : m.unit === "pct" ? n + "%" : m.unit === "count" || !m.unit ? n : n + " " + m.unit);
   return m.unit === "KRW" ? "₩" + n : m.unit === "pct" ? n + "%" : m.unit === "count" || !m.unit ? n : n + " " + m.unit;
 };
-const metricNote = m => !isMetric(m) ? "" : [m.basis_date && "기준 " + m.basis_date, statusText(m), fromApp(m) ? why(m) : m.reason, officialText(m)].filter(Boolean).join(" · ");
+const metricNote = m => !isMetric(m) ? "" : [m.basis_date && "기준 " + m.basis_date, statusText(m), fromApp(m) ? why(m) : partName(m.reason), officialText(m)].filter(Boolean).join(" · ");
 const mrow = (name, m) => `<tr><th>${esc(name)}</th><td><b>${esc(metricText(m))}</b><small>${esc(metricNote(m))}</small></td></tr>`;
 const mtable = rows => rows.length ? `<table class="mt">${rows.join("")}</table>` : UNKNOWN;
 const mbox = (title, html) => `<div class="box"><h3>${esc(title)}</h3>${html}</div>`;
@@ -38,8 +40,8 @@ function channelBox(t) {
     const inner = names.sort((m, n) => (app(a, n) ?? -1) - (app(a, m) ?? -1)).map(n => `<tr><td>${esc(n)}</td><td class="num">${esc(won_(app(a, n)))}</td><td class="num">${esc(won_(app(b, n)))}</td></tr>`);
     return `<tr><td><b>${esc(a.name || b.name || id)}</b></td>${cellOf(a.amount)}${cellOf(b.amount)}</tr>` + (inner.length ? `<tr><td colspan="3"><details data-sec="rev-${esc(id)}" ${openSections.has("rev-" + id) ? "open" : ""}><summary>└ 앱별 ${inner.length}개</summary>${two("앱", inner)}</details></td></tr>` : ""); });
   const total = (name, k) => `<tr><td><b>${name}</b></td>${cellOf(y[k])}${cellOf(d[k])}</tr>`;
-  return mbox("어제·오늘 매출 · 채널별", `<p>어제 ${esc((y.total || {}).basis_date || "확인 필요")} · 오늘 ${esc((d.total || {}).basis_date || "확인 필요")}(진행 중)</p>` + two("채널", [total("확인분 (전사 합계 아님)", "confirmed_subtotal"), total("전사 합계", "total"), ...rows])
-    + `<p class="miss">앱별 목록에 없는 앱의 값은 확인 필요입니다(0 아님).</p>`);
+  return mbox("어제·오늘 매출 · 채널별", `<p>어제 ${esc((y.total || {}).basis_date || "확인 필요")} · 오늘 ${esc((d.total || {}).basis_date || "확인 필요")}(진행 중)</p>` + two("채널", [total("확인된 부분합", "confirmed_subtotal"), ...rows])
+    + `<p class="miss">확인된 부분합은 값이 있는 채널만 더한 금액입니다. 값이 없는 채널은 「확인 필요」(0 아님)이며 합에 들어가지 않습니다.${[["어제", y], ["오늘", d]].map(([n, r]) => !hasValue(r.total) && r.total && r.total.reason ? ` ${n} ${esc(String(r.total.reason))}.` : "").join("")} 앱별 목록에 없는 앱의 값도 확인 필요입니다.</p>`);
 }
 function productRevenueBox(t) {
   const all = t.products || [], val = (p, k) => (p.metrics || {})[k];
@@ -195,14 +197,14 @@ function dayProgress(B) {
   const rate = goal ? `주 +${B.weekGoal.rate}% 목표` : "";
   const twice = used.some(c => c.id === "portone" && c.amount.v) ? " · 포트원 값은 다른 채널과 중복 확인 필요" : "";
   const basis = goal ? `주 ${wonText(goal.week)} ÷ 7 · ${goal.note} · ${rate}` : "해당 날짜의 목표 확인 필요";
-  const how = "분자: 목표와 같은 채널(토스 광고·인앱, AdMob, Gumroad, 포트원, App Store) · 수수료 전, 광고는 예상 수익 · 전사 합계 아님" + (missed.length ? " · 미반영: " + missed.join(", ") : "") + (hold ? " · 토스 광고 값 대기(매일 10:00 갱신)라 판단 보류" : "") + twice;
+  const how = "분자: 목표와 같은 채널(토스 광고·인앱, AdMob, Gumroad, 포트원, App Store) · 수수료 전, 광고는 예상 수익 · 확인된 부분합" + (missed.length ? " · 미반영: " + missed.join(", ") : "") + (hold ? " · 토스 광고 값 대기(매일 10:00 갱신)라 판단 보류" : "") + twice;
   return {day, goal, sum, missed, pct, rate, basis, how, hold, twice};
 }
 /* 지표 파일의 「일 매출 목표」 표: 전사 행은 위 계산으로 바꿔 보인다(다른 행은 원문) */
 function goalRows(B) {
   const p = dayProgress(B);
   return B.dailyGoal.map(r => !/^전사 일 매출/.test(String(r[0]).replace(/\*/g, "")) ? r
-    : ["전사 일 매출 (목표 채널)", p.sum === null ? "확인 필요" : wonText(p.sum) + (p.missed.length ? " (부분)" : ""), p.goal ? wonText(p.goal.v) : "확인 필요", p.pct, `${p.day || "기준일 확인 필요"} 기준 · ${p.basis} · 목표와 같은 채널 · 수수료 전(광고는 예상)` + (p.missed.length ? ` · 미반영: ${p.missed.join(", ")}` : "") + (p.hold ? " · 토스 광고 값 대기라 판단 보류" : "") + p.twice]);
+    : ["일 확인된 부분합 (목표 채널)", p.sum === null ? "확인 필요" : wonText(p.sum) + (p.missed.length ? " (부분)" : ""), p.goal ? wonText(p.goal.v) : "확인 필요", p.pct, `${p.day || "기준일 확인 필요"} 기준 · ${p.basis} · 목표와 같은 채널 · 수수료 전(광고는 예상)` + (p.missed.length ? ` · 미반영: ${p.missed.join(", ")}` : "") + (p.hold ? " · 토스 광고 값 대기라 판단 보류" : "") + p.twice]);
 }
 /* ---------- 사무실 KPI 전광판: 오늘 지표 파일의 값만. 달성률만 위 일 목표로 계산해 그렇게 적는다 ---------- */
 function kpiTiles(data) {
@@ -256,7 +258,7 @@ function monthTiles(B) {
   const note = x => isMetric(x) ? [x.basis_date && "기준 " + x.basis_date, statusText(x), x.as_of && "조회 " + String(x.as_of).slice(5, 16).replace("T", " ")].filter(Boolean).join(" · ") : "확인 필요";
   const same = hasValue(rev) && hasValue(exp) && rev.unit === exp.unit && rev.basis_date && rev.basis_date === exp.basis_date;
   const net = hasValue(m.net) ? m.net : same ? {v: rev.v - exp.v, unit: rev.unit, basis_date: rev.basis_date, status: rev.status === "measured" && exp.status === "measured" ? "measured" : "estimated", as_of: exp.as_of} : null;
-  const warn = missing.length ? ` · ⚠ 미연동·미확인 매출(${missing.join(", ")})이 있어 전사 확정값 아님` : " · 전사 확정값 여부 확인 필요";
+  const warn = missing.length ? ` · ⚠ 미연동·미확인 매출(${missing.join(", ")})이 있어 확인된 부분합(확정값 아님)` : " · 확정값 여부 확인 필요";
   const blocked_ = net ? "" : !hasValue(rev) || !hasValue(exp) ? "매출 또는 지출 값 없음" : "기준 기간이 달라 빼지 않음";
   /* 옆의 매출 타일과 값이 다른 이유 */
   const old = (B.tiles || [])[0];

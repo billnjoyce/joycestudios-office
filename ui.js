@@ -1,7 +1,7 @@
 /* 화면: 복호화, 시간 제어, 우측 패널, 현황판 */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-let depTarget = "", depItem = null, pickDay = "", pickSpan = "day", pickFrom = "", pickTo = "", pickWho = "", pickItem = null, evSel = null, evKind = "", D, tab = "live", docCat = "백서", docIdx = null, query = "", zoom = 1, fit = true, whole = false, jump = true, lastPanel = 0;
+let depTarget = "", depItem = null, pickDay = "", pickSpan = "day", pickFrom = "", pickTo = "", pickWho = "", pickItem = null, evSel = null, evKind = "", D, tab = "kpi", docCat = "백서", docIdx = null, query = "", zoom = 1, fit = true, whole = false, jump = true, lastPanel = 0;
 /* 배포 버전·빌드 시각(빌드가 만든 version.js 값만) */
 $("#ver").textContent = window.OFFICE_BUILD ? `v ${window.OFFICE_BUILD.ver} · 빌드 ${window.OFFICE_BUILD.at}` : "버전 확인 필요";
 const cv = $("#cv"), ctx = cv.getContext("2d"), scroller = $("#scroll");
@@ -77,9 +77,12 @@ function range(day) {
   if (pickSpan === "month") return [`${y}-${two(m)}-01`, `${y}-${two(m)}-${last(m)}`];
   if (pickSpan === "quarter") { const q = Math.floor((m - 1) / 3) * 3 + 1; return [`${y}-${two(q)}-01`, `${y}-${two(q + 2)}-${last(q + 2)}`]; }
   if (pickSpan === "year") return [`${y}-01-01`, `${y}-12-31`];
+  if (pickSpan === "d7" || pickSpan === "d30") { const n = pickSpan === "d7" ? 6 : 29, from = new Date(Date.parse(day + "T12:00:00Z") - n * 86400000).toISOString().slice(0, 10); return [from, day]; }
   if (pickSpan === "range") { const a = pickFrom || day, b = pickTo || day; return a <= b ? [a, b] : [b, a]; }
   return [day, day];
 }
+const DEP_SPANS = {day: "오늘", d7: "7일", d30: "30일", month: "월", range: "직접"};
+let depGroup = false, depQ = "";
 const KINDS = ["회의", "업무", "보고 대기", "막힘"];
 /* 오늘 회의(회의록에 참석자와 시간이 적힌 것). 서면 취합은 그렇게 적고, 누르면 안건·정리안을 본다 */
 let slotSel = null;
@@ -131,7 +134,8 @@ function render() {
   const el = $("#panel"), P = Office.people, top = el.scrollTop;
   let h = "";
   const person = Office.selected && Office.byId[Office.selected];
-  if (tab === "live" && slotSel !== null && todaySlots()[slotSel]) h += slotDetail(todaySlots()[slotSel]);
+  if (window.ConsoleTabs && window.ConsoleTabs[tab]) h += window.ConsoleTabs[tab]();
+  else if (tab === "live" && slotSel !== null && todaySlots()[slotSel]) h += slotDetail(todaySlots()[slotSel]);
   else if (tab === "live" && evSel !== null && D.events[evSel]) h += eventDetail(D.events[evSel]);
   else if (tab === "live") {
     const labels = P.map(p => Office.status(p).label), cnt = (...k) => labels.filter(l => k.includes(l)).length;
@@ -196,14 +200,18 @@ function render() {
       const row = (k, v) => `<tr><th>${k}</th><td>${esc(v || "확인 필요")}</td></tr>`;
       h += `<button data-depback>← 배포 이력</button><h3>${esc(e.kind)}</h3><div class="card md"><table>` + row("배포 시각(서울)", e.at) + row("대상", e.target) + row("버전", e.version) + row("채널", e.channel) + row("상태", e.status) + row("상세", e.detail) + row("근거", e.source) + `</table></div>`;
     } else {
-      const [from, to] = range(day), targets = [...new Set(L.map(x => x.target))].sort();
-      const found = L.map((x, i) => ({x, i})).filter(({x}) => x.date >= from && x.date <= to && (!depTarget || x.target === depTarget));
+      const [from, to] = range(day), targets = [...new Set(L.map(x => x.target))].sort(), dq = depQ.trim().toLowerCase();
+      const found = L.map((x, i) => ({x, i})).filter(({x}) => x.date >= from && x.date <= to && (!depTarget || x.target === depTarget) && (!dq || (x.target + " " + x.detail + " " + x.version + " " + x.status + " " + x.channel).toLowerCase().includes(dq)));
+      const depRow = ({x, i}) => `<div class="row" data-dep="${i}"><span class="tag">${esc(x.status)}</span>${esc(x.target)}<small>${esc(x.at)} · ${esc(x.channel)} · 버전 ${esc(x.version)}<br>${esc(x.detail.slice(0, 90))}</small></div>`;
+      const groups = {}; found.forEach(f => (groups[f.x.target] = groups[f.x.target] || []).push(f));
       const date = (cls, v, label) => `<input type="date" class="pick ${cls}" aria-label="${label}" value="${esc(v)}">`;
       h += `<h3>배포 이력 (자료 기준 ${esc(D.built)})</h3><select class="pick target" aria-label="대상 선택"><option value="">대상 전체</option>${targets.map(t => `<option value="${esc(t)}" ${t === depTarget ? "selected" : ""}>${esc(t.slice(0, 40))}</option>`).join("")}</select>`
-        + `<div class="chips">${Object.entries(SPANS).map(([k, n]) => `<button data-span="${k}" class="${pickSpan === k ? "on" : ""}">${n}</button>`).join("")}</div>`
-        + (pickSpan === "range" ? date("from", from, "시작일") + date("to", to, "종료일") : date("day", day, "기준일"))
-        + `<p>${esc(from)} ~ ${esc(to)} · ${noData() ? "확인 필요" : found.length + "건"}</p>`
-        + (noData() ? UNKNOWN : found.slice(0, 200).map(({x, i}) => `<div class="row" data-dep="${i}"><span class="tag">${esc(x.status)}</span>${esc(x.target)}<small>${esc(x.at)} · ${esc(x.channel)} · 버전 ${esc(x.version)}<br>${esc(x.detail.slice(0, 90))}</small></div>`).join("") || "<p>기록 없음</p>")
+        + `<div class="chips">${Object.entries(DEP_SPANS).map(([k, n]) => `<button data-span="${k}" class="${pickSpan === k ? "on" : ""}">${n}</button>`).join("")}<button data-depgroup class="${depGroup ? "on" : ""}">서비스별 묶기</button></div>`
+        + (pickSpan === "range" ? date("from", from, "시작일") + date("to", to, "종료일") : date("day", day, pickSpan === "d7" || pickSpan === "d30" ? "마지막 날" : "기준일"))
+        + `<input class="search depq" placeholder="대상·내용·버전 검색" value="${esc(depQ)}">`
+        + `<p>${esc(from)} ~ ${esc(to)} · ${noData() ? "확인 필요" : found.length + "건" + (depGroup ? ` · 서비스 ${Object.keys(groups).length}곳` : "")}</p>`
+        + (noData() ? UNKNOWN : depGroup ? Object.entries(groups).sort((a, b) => b[1].length - a[1].length).map(([g, l]) => `<details class="card"><summary><b>${esc(g.slice(0, 50))}</b>&nbsp;<span class="tag">${l.length}건</span><small>&nbsp;최근 ${esc(l[0].x.at.slice(5, 16))}</small></summary>${l.slice(0, 50).map(depRow).join("")}</details>`).join("") || "<p>기록 없음</p>"
+          : found.slice(0, 200).map(depRow).join("") || "<p>기록 없음</p>")
         + `<p style="color:var(--sub)">커밋은 저장소 기록이며 스토어 출시가 아닙니다. 스토어 상태는 조회 시점의 상태입니다. 작업 기록은 문서의 완료 문장만 모읍니다. 200건까지 표시합니다.</p>`;
     }
   } else if (tab === "docs") {
@@ -239,6 +247,7 @@ $("#panel").onclick = e => {
   if (q("[data-p]")) { Office.selected = q("[data-p]").dataset.p; setTab("staff"); center(Office.byId[Office.selected]); }
   else if (q("[data-dep]")) { depItem = +q("[data-dep]").dataset.dep; $("#panel").scrollTop = 0; render(); }
   else if (q("[data-depback]")) { depItem = null; render(); }
+  else if (q("[data-depgroup]")) { depGroup = !depGroup; render(); }
   else if (q("[data-past]")) { pickItem = +q("[data-past]").dataset.past; $("#panel").scrollTop = 0; render(); }
   else if (q("[data-pastback]")) { pickItem = null; render(); }
   else if (q("[data-span]")) { pickSpan = q("[data-span]").dataset.span; render(); }
@@ -260,7 +269,11 @@ $("#panel").onchange = e => {
   if (c.contains("target")) depTarget = t.value; else if (c.contains("who")) pickWho = t.value; else if (!t.value) return; else if (c.contains("from")) pickFrom = t.value; else if (c.contains("to")) pickTo = t.value; else pickDay = t.value;
   pickItem = null; depItem = null; render();
 };
-$("#panel").oninput = e => { if (e.target.classList.contains("search")) { query = e.target.value; list(); } };
+$("#panel").oninput = e => {
+  if (e.target.classList.contains("depq")) { depQ = e.target.value; const at = e.target.selectionStart; render(); const n = $(".depq"); if (n) { n.focus(); n.setSelectionRange(at, at); } return; }
+  if (e.target.classList.contains("asearch")) return;
+  if (e.target.classList.contains("search")) { query = e.target.value; list(); }
+};
 
 function bars(vals, labels, color) {
   const max = Math.max(1, ...vals), w = 600, bw = w / Math.max(1, vals.length);
