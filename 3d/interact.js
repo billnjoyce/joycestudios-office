@@ -202,7 +202,7 @@ export function setupInteract({ scene, camera, renderer, controls, floorGroups, 
   const bannerText = document.createElement('span');
   bannerText.textContent = '화면이 버벅이면 가벼운 화면으로 보세요.';
   const bannerLink = document.createElement('a');
-  bannerLink.href = '../';
+  bannerLink.href = '/2d/';
   bannerLink.textContent = '2D 오피스로 보기';
   Object.assign(bannerLink.style, { color: '#11151f', background: '#f4f1ea', borderRadius: '999px', padding: '6px 12px', textDecoration: 'none', whiteSpace: 'nowrap' });
   const bannerX = document.createElement('button');
