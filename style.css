@@ -70,3 +70,5 @@ svg.line{background:#0d111d;border-radius:8px;margin:2px 0 4px}svg.line path{fil
 .fresh{font-size:11.5px;color:var(--sub);background:#0d111d;border:1px solid var(--line);border-radius:6px;padding:5px 8px;margin:6px 8px 0}.fresh b{color:var(--ink)}.fresh.old{border-color:var(--gold);color:var(--gold)}
 details.row>summary{cursor:pointer;list-style:none;min-height:36px}details.row>summary::-webkit-details-marker{display:none}
 @media (max-width:860px){#tabs{display:flex;grid-template-columns:none}.kcs{grid-template-columns:1fr}.kc>b{font-size:22px}aside{width:auto}}
+/* 3D 사옥 입구 링크: 기존 버튼과 같은 모양 */
+a.btn3d{font:inherit;color:var(--ink);background:var(--card2);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;white-space:nowrap}a.btn3d:hover{border-color:var(--acc)}a.btn3d:focus-visible{outline:2px solid var(--acc);outline-offset:2px}@media (max-width:860px){a.btn3d{min-height:44px;padding:5px 8px;box-sizing:border-box}}
