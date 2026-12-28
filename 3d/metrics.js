@@ -226,18 +226,8 @@ const SCREENS = [
   { id: 'dept9w', floor: 9, w: 6.9, h: 1.9, pos: [-8, 1.7, -1.848], ry: 0, px: [1656, 456], title: '9F 전략기획본부 · 데이터 벽', src: `${SRC_ALL} + presence(사용량)`, body: bodyDept(9) },
 ];
 
-/* ───────── 로그인·구독 (2D 와 같은 Firebase SDK 묶음·설정을 '/2d/' 우선 → '../' 순서로 불러온다) ───────── */
-async function loadFirebase() {
-  for (const base of ['/2d/', '../']) {
-    const u = (f) => (base[0] === '/' ? base + f : new URL(base + f, import.meta.url).href);
-    try {
-      const [app, auth, fs, cfg] = await Promise.all([import(u('vendor/firebase-app.js')), import(u('vendor/firebase-auth.js')), import(u('vendor/firebase-firestore.js')), import(u('firebase-config.js'))]);
-      return { app, auth, fs, config: cfg.config };
-    } catch (e) { /* 다음 경로 */ }
-  }
-  return null;
-}
-const hasSavedLogin = () => { try { for (let i = 0; i < localStorage.length; i++) if (String(localStorage.key(i)).startsWith('firebase:authUser:')) return true; } catch (e) { /* 저장소 막힘 */ } return false; };
+/* ───────── 로그인·구독: Firebase 앱·로그인 상태는 auth.js 공용(로그인 화면과 같은 것) ───────── */
+import { ensureFB as sharedFB, hasSavedLogin } from './auth.js';
 const unzipJson = async (blob) => (await new Response(new Blob([blob.toUint8Array()]).stream().pipeThrough(new DecompressionStream('gzip'))).json());
 
 export async function setupMetrics({ scene, floorGroups, camera, Q }) {
@@ -285,15 +275,7 @@ export async function setupMetrics({ scene, floorGroups, camera, Q }) {
 
   let FB = null, fbp = null, auth = null, db = null, stop = null, deadline = 0, leaving = false;
   const parts = {};
-  const ensureFB = () => fbp || (fbp = loadFirebase().then((m) => {
-    if (!m) return null;
-    FB = m; const emulator = location.hostname === '127.0.0.1' || location.hostname === 'localhost'; // 2D 와 같은 규칙
-    const app = m.app.initializeApp(emulator ? { apiKey: 'demo-key', authDomain: 'demo-office.firebaseapp.com', projectId: 'demo-office' } : m.config, '3d-metrics');
-    auth = m.auth.initializeAuth(app, { persistence: m.auth.browserLocalPersistence }); // 팝업 해석기는 로그인 누를 때만 붙임(비로그인 중 외부 요청 없음)
-    db = m.fs.initializeFirestore(app, { localCache: m.fs.memoryLocalCache() });
-    if (emulator) { m.auth.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true }); m.fs.connectFirestoreEmulator(db, '127.0.0.1', 8085); }
-    return m;
-  }).catch(() => null));
+  const ensureFB = () => fbp || (fbp = sharedFB().then((r) => { if (!r) return null; FB = r.m; auth = r.auth; db = r.db; return r.m; }));
 
   function clearData() { for (const k of Object.keys(parts)) delete parts[k]; S.X = null; S.recvAt = null; }
   function setStatus(s, msg) { S.status = s; say(msg); btn.hidden = s === 'ok' || s === 'loading'; redraw(); }
@@ -315,14 +297,14 @@ export async function setupMetrics({ scene, floorGroups, camera, Q }) {
   async function signOutNow(why) {
     if (leaving) return; leaving = true; unsub(); clearData();
     try { await FB.auth.signOut(auth); } catch (e) { /* 이미 로그아웃 */ }
-    leaving = false; addOut(false); setStatus(why || 'out', why === 'denied' ? '허용된 계정이 아니거나 로그인한 지 24시간이 지났습니다.' : '');
+    leaving = false; if (why === 'denied') { try { sessionStorage.setItem('o3d_denied', '1'); } catch {} } addOut(false); setStatus(why || 'out', why === 'denied' ? '허용된 계정이 아니거나 로그인한 지 24시간이 지났습니다.' : '');
   }
   // 로그인 시각(auth_time)에서 24시간이 지나면 로그아웃 (2D 와 같은 규칙)
   setInterval(() => { if (deadline && Date.now() >= deadline && auth && auth.currentUser) signOutNow('denied'); }, 60000);
   let outBtn = null;
   function addOut(on) {
     if (on && !outBtn) {
-      outBtn = document.createElement('button'); outBtn.id = 'metricsLogout'; outBtn.textContent = mob.matches ? '🔓' : '지표 로그아웃'; outBtn.title = '지표 로그아웃'; dock(outBtn); outBtn.style.border = '1px solid #777';
+      outBtn = document.createElement('button'); outBtn.id = 'metricsLogout'; outBtn.textContent = mob.matches ? '🔓' : '로그아웃'; outBtn.title = '로그아웃(로그인 화면으로)'; dock(outBtn); outBtn.style.border = '1px solid #777';
       outBtn.onclick = () => signOutNow('out');
     } else if (!on && outBtn) { outBtn.remove(); outBtn = null; }
   }
