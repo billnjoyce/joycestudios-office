@@ -7,6 +7,7 @@
 import { THREE, Q, MAT, onFrame, ENV } from '../core.js';
 import { mergeGeometries } from '../vendor/jsm/utils/BufferGeometryUtils.js';
 import { makeActor, actorPose, ROLES, SIT_HIP } from '../lib/char.js';
+import { roundedBox } from '../lib/geo.js';
 
 const H = 3.55;            // 벽 높이(층고 3.6, 위 천장과 겹치지 않게)
 const T = 0.12;            // 벽 두께
@@ -144,7 +145,11 @@ const UP = new THREE.Vector3(0, 1, 0);
 
 export function buildExec() {
   const hi = Q.level !== 'low';
-  const SEG = hi ? 14 : 8, SEGS = hi ? 8 : 6;
+  // 2단계 ④(대표 12/29 「너무 저폴리곤·허접」): PC 상 = 원기둥 분할 2배·가구 모서리 베벨, 모바일 = 기존, 안전 모드 = 가볍게
+  const ultra = Q.level === 'high' && !Q.mobile && !Q.safe;
+  const SEG = ultra ? 32 : hi ? 14 : 8, SEGS = hi ? 8 : 6;
+  const BEV = new Set(['walnut', 'oak', 'marble', 'teak', 'vcs', 'frame']);
+  const boxGeo = (key, w, h, d) => { const m = Math.min(w, h, d); return ultra && BEV.has(key) && m >= 0.035 ? roundedBox(w, h, d, Math.min(0.03, m * 0.22), m >= 0.2 ? 2 : 1) : new THREE.BoxGeometry(w, h, d); };
   const root = new THREE.Group(); root.name = 'f10exec';
 
   // 이 층 전용 재질 (공용 MAT 3개 포함 18개)
@@ -169,6 +174,23 @@ export function buildExec() {
     snow: new THREE.MeshStandardMaterial({ color: '#FBFCFF', roughness: 0.9 }),
     snowP: new THREE.MeshStandardMaterial({ map: tex(snowCanvas(512)), transparent: true, depthWrite: false, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }),
   };
+  // 2단계(대표 12/29 승인 CC0): Poly Haven 1k 사진 재질 — 대리석·호두나무·헤링본 마루. 목록·출처는 assets/LICENSES.md
+  // PC 상 = 색 + 노멀 + 거칠기, 모바일 = 색만(기존 캔버스 1장과 같은 메모리), 안전 모드 = 기존 캔버스 그대로.
+  if (!Q.safe) {
+    const TL = new THREE.TextureLoader(), base = new URL('../assets/tex/', import.meta.url).href;
+    // 모바일(중)은 받은 1k 사진을 512로 줄여 올린다 → GPU 메모리는 기존 캔버스(512)와 같고 전송만 1.6MB
+    const shrink = (t) => { if (ultra) return; const im = t.image, n = 512; if (!im || im.width <= n) return; const c = document.createElement('canvas'); c.width = c.height = n; c.getContext('2d').drawImage(im, 0, 0, n, n); t.image = c; t.needsUpdate = true; };
+    const load = (f, srgb) => { const t = TL.load(base + f, shrink); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = ultra ? 8 : 4; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
+    const photo = (m, name, rough) => {
+      m.map = load(`${name}_diff_1k.jpg`, true); m.color.set('#ffffff');
+      if (ultra) { m.normalMap = load(`${name}_nor_gl_1k.jpg`); m.normalScale.set(0.6, 0.6); m.roughnessMap = load(`${name}_rough_1k.jpg`); m.roughness = rough; }
+      m.needsUpdate = true;
+    };
+    photo(M.marble, 'marble_01', 0.55);
+    photo(M.walnut, 'walnut_veneer', 0.9);
+    M.parq = new THREE.MeshStandardMaterial({ roughness: 0.8 }); photo(M.parq, 'herringbone_parquet', 1.0);
+    M.parqD = new THREE.MeshStandardMaterial({ roughness: 0.8, color: '#7A6050' }); M.parqD.map = M.parq.map; if (ultra) { M.parqD.normalMap = M.parq.normalMap; M.parqD.normalScale.set(0.6, 0.6); M.parqD.roughnessMap = M.parq.roughnessMap; M.parqD.roughness = 1.0; }
+  }
   let bins = {};               // 재질 키 → 지오메트리 목록
   let P = new THREE.Matrix4(); // 현재 부모 변환 (at() 으로 쌓음)
 
@@ -187,8 +209,8 @@ export function buildExec() {
     return putM(key, geo, m, color);
   }
   function at(x, y, z, ry, fn) { const prev = P; P = prev.clone().multiply(new THREE.Matrix4().compose(_p.set(x, y, z), _q.setFromEuler(_e.set(0, ry, 0)), _s.set(1, 1, 1))); fn(); P = prev; }
-  const bx = (key, w, h, d, x, y, z, color, ry = 0, rx = 0) => put(key, new THREE.BoxGeometry(w, h, d), x, y + h / 2, z, rx, ry, 0, color); // y = 아랫면
-  const cy = (key, rt, rb, h, x, y, z, color, seg = SEG) => put(key, new THREE.CylinderGeometry(rt, rb, h, hi ? seg : Math.min(seg, 6)), x, y + h / 2, z, 0, 0, 0, color);
+  const bx = (key, w, h, d, x, y, z, color, ry = 0, rx = 0) => put(key, boxGeo(key, w, h, d), x, y + h / 2, z, rx, ry, 0, color); // y = 아랫면
+  const cy = (key, rt, rb, h, x, y, z, color, seg = SEG) => put(key, new THREE.CylinderGeometry(rt, rb, h, ultra ? Math.max(seg * 2, 12) : hi ? seg : Math.min(seg, 6)), x, y + h / 2, z, 0, 0, 0, color);
   function limb(key, a, b, r, color) {
     const va = new THREE.Vector3(...a), vb = new THREE.Vector3(...b), dir = vb.clone().sub(va), len = dir.length();
     const geo = new THREE.CapsuleGeometry(r, Math.max(0.01, len), hi ? 2 : 1, hi ? 6 : 5);
@@ -211,8 +233,8 @@ export function buildExec() {
   floorRect('marble', -11.8, -7.8, -3, 4, 0.01, 4);
   floorRect('marble', 3, -7.8, 11.8, 4, 0.01, 4);
   floorRect('marble', -3, -3, 3, 4, 0.01, 4);
-  floorRect('walnut', -11.8, -3, -5, 4, 0.016, 3.2);       // CEO실 짙은 나무
-  floorRect('oak', 5, -3, 11.8, 4, 0.016, 3.2);            // COO실 따뜻한 나무
+  floorRect(M.parqD ? 'parqD' : 'walnut', -11.8, -3, -5, 4, 0.016, M.parqD ? 2.2 : 3.2);       // CEO실 짙은 나무(사진 재질: 헤링본 마루 짙게)
+  floorRect(M.parq ? 'parq' : 'oak', 5, -3, 11.8, 4, 0.016, M.parq ? 2.2 : 3.2);            // COO실 따뜻한 나무(헤링본 마루)
   floorRect('vc', 3.1, -7.8, 11.8, -3, 0.016, 1, '#4A4541'); // Conference 카펫
 
   // ───────── 벽 ─────────
@@ -248,7 +270,7 @@ export function buildExec() {
   glassWall(-5, -3, -5, -1, [[0.4, 1.4]]);                  // CEO실 입구
   glassWall(5, -1, 5, -3, [[0.6, 1.6]]);                    // COO실 입구
   glassWall(-5, -1, 5, -1, [[8.2, 9.2]], true);             // 대회의실 북쪽
-  glassWall(-5, -7.8, -5, -3, [[3.6, 4.5]], true);          // 전략실 동쪽
+  glassWall(-5, -7.8, -5, -3, [[3.3, 4.6]], true);   // 2단계: 문 0.9→1.3m          // 전략실 동쪽
   glassWall(3.1, -3, 5, -3, [[0.3, 1.3]], true);            // Conference 입구
   glassWall(-11.8, 4, 11.8, 4, [[3.1, 4.3], [10.2, 11.4], [12.2, 13.4], [19.5, 20.7]], false, false); // 실내↔테라스 유리문 벽
 
@@ -259,7 +281,7 @@ export function buildExec() {
   atlas('plate', 'plateCOO', 0.56, 0.28, 4.95, 1.55, -1.35, -PI / 2);
   atlas('plate', 'signMeet', 0.6, 0.3, -2.0, 1.55, -1.03, PI);
   atlas('plate', 'signMeet', 0.6, 0.3, -2.0, 1.55, -0.97, 0);
-  atlas('plate', 'signStrat', 0.56, 0.28, -4.95, 1.55, -3.7, PI / 2);
+  atlas('plate', 'signStrat', 0.56, 0.28, -4.95, 1.55, -4.95, PI / 2); // 2단계: 문 한가운데(z −3.7) → 문 옆 벽
   atlas('plate', 'signConf', 0.6, 0.3, 4.75, 1.55, -2.97, 0);
   atlas('scr', 'logo', 2.4, 1.2, 1.0, 2.05, -0.97, 0);
   atlas('scr', 'logo', 2.4, 1.2, 1.0, 2.05, -1.03, PI);
@@ -370,7 +392,7 @@ export function buildExec() {
     });
     plant(s * 11.3, 3.55, 'tall', 1.05);
     plant(s * 5.55, 3.55, 'bush', 0.9);
-    plant(s * 5.5, -2.5, 'tall', 0.85);
+    plant(s * 11.3, -2.55, 'tall', 0.85); // 2단계(12/29 09:0x): 문 바로 안쪽(±5.5,−2.5)에 있어 출입을 막던 화분 → 바깥 북쪽 구석으로
   }
   execRoom(-1, true);
   execRoom(1, false);
@@ -402,8 +424,8 @@ export function buildExec() {
     bx('frame', 0.04, 0.24, 0.04, 0.6, 0.76, 0.3);
     at(0.6, 1.12, 0.3, PI, () => { put('pend', new THREE.BoxGeometry(0.58, 0.34, 0.02), 0, 0, -0.012, -0.22, 0, 0); atlas('scr', 'recepMon', 0.54, 0.3, 0, 0, 0.0, 0, -0.22); });
   });
-  meetChair(0.0, -1.2, PI, '#2C2B2E');
-  person(0.0, -1.2, PI, '#2C3B55', { role: 'SEC' });
+  meetChair(0.0, -1.34, PI, '#2C2B2E'); // 2단계: 의자 등받이가 대회의실 유리벽(z −1)을 뚫고 나와 북쪽 통로를 막던 것 → 0.14m 당김
+  person(0.0, -1.34, PI, '#2C3B55', { role: 'SEC' });
   plant(-2.6, -1.4, 'tall', 0.8); plant(2.6, -1.4, 'bush', 0.75);
 
   // ───────── 전략실 (4인) ─────────

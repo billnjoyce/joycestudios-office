@@ -185,7 +185,9 @@ export function buildDesks(floorGroups, Q, camera, opts = {}) {
   const scene = floors[0].g.parent;
   const card = makeCard(mobile);
   let manual = null, auto = null, current = null;
-  const set = (p) => { if (p === current) return; current = p; p ? card.show(p) : card.hide(); };
+  // 조이스틱이 보이면 카드를 조이스틱 위로 올린다(QA 12/29 S2: 모바일에서 겹침)
+  const clearJoy = () => { const r = window.__office3dWalk?.joyRect?.(); card.el.style.bottom = r ? `${Math.round(innerHeight - r.top + 10)}px` : ''; if (!r) card.el.style.bottom = `calc(${mobile ? 128 : 96}px + env(safe-area-inset-bottom))`; };
+  const set = (p) => { if (p === current) return; current = p; if (p) clearJoy(); p ? card.show(p) : card.hide(); };
   const close = () => { manual = null; auto = null; set(null); };
   card.x.addEventListener('click', (e) => { e.stopPropagation(); close(); });
   const onKey = (e) => { if (e.key === 'Escape') close(); };
@@ -233,6 +235,8 @@ export function buildDesks(floorGroups, Q, camera, opts = {}) {
   const wp = new THREE.Vector3(), nm = new THREE.Vector3(), toCam = new THREE.Vector3(), q = new THREE.Quaternion();
   onFrame(() => {
     if (manual) return;
+    // 층에 막 들어온 뒤(아직 걷거나 탭하지 않음)에는 자동으로 열지 않는다 — QA 12/29 S2: 10층 진입 직후 비서실장 카드가 화면 가운데를 덮음
+    if (window.__office3dMoved === false) { if (auto) { auto = null; set(null); } return; }
     let best = null, bestD = Infinity;
     for (const f of floors) {
       if (!chainVisible(f.mesh)) continue;

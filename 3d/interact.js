@@ -109,10 +109,26 @@ export function setupInteract({ scene, camera, renderer, controls, floorGroups, 
     return null;
   }
 
+  // 2단계 ⑤(대표 12/29): 밖·안 같은 규칙 「탭 = 그곳으로 간다」.
+  // 걷는 중(walk.js)에는 walk.js 가 탭을 처리하므로 여기서는 아무것도 하지 않는다.
+  // 밖에서 건물의 층을 탭 → 그 층으로 들어가 탭한 곳까지 걸어간다. 땅·강을 탭 → 그 지점으로 시점이 옮겨 간다.
   function onTap(clientX, clientY) {
+    const walk = window.__office3dWalk && window.__office3dWalk.api;
+    if (walk && walk.active) return;
     const h = pick(clientX, clientY);
     if (!h) return;
     const room = roomOf(h.object);
+    const n0 = floorOfObject(h.object);
+    const inside = n0 != null || inFootprint(h.point);
+    if (walk && typeof walk.enterAt === 'function' && inside) {
+      const n = n0 ?? floorOfY(h.point.y);
+      if (!FLOORS[n]) return;
+      // 층 그룹 안(가구·바닥)을 눌렀으면 그 자리, 외벽·유리·슬래브면 홀에서 시작
+      const inner = n0 != null && Math.abs(h.point.x) < 11.6 && Math.abs(h.point.z) < 7.6;
+      say(room ? room.name : `${n}F · ${FLOORS[n].name}`, room ? `${n}F · ${FLOORS[n].name}` : '들어가는 중');
+      walk.enterAt(n, inner ? h.point.x : null, inner ? h.point.z : null);
+      return;
+    }
     if (room) {
       box3.setFromObject(room.obj);
       const target = box3.isEmpty() ? h.point.clone() : box3.getCenter(new THREE.Vector3());
@@ -122,9 +138,11 @@ export function setupInteract({ scene, camera, renderer, controls, floorGroups, 
       say(room.name, FLOORS[n] ? `${n}F · ${FLOORS[n].name}` : '');
       return;
     }
-    // 방 정보가 없으면 가장 가까운 층 이름
-    const n0 = floorOfObject(h.object);
-    if (n0 == null && !inFootprint(h.point)) return; // 강·공원·하늘 등 건물 밖
+    if (!inside) { // 건물 밖 땅·강·공원: 그 지점으로 시점 이동(거리 유지)
+      if (Math.abs(h.point.x) > 220 || Math.abs(h.point.z) > 220) return;
+      fly(h.point.clone(), Math.min(60, Math.max(18, camera.position.distanceTo(controls.target))));
+      return;
+    }
     const n = n0 ?? floorOfY(h.point.y);
     if (!FLOORS[n]) return;
     fly(h.point.clone(), 14);

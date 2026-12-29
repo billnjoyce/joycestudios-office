@@ -222,7 +222,7 @@ export function buildOfficeFloor(n) {
   const nameSign = label(F.name, { w: 4.4, h: 0.52, bg: '#15171C', fg: '#E8C777', size: n === 4 ? 46 : 58, emissive: true }); nameSign.position.set(0.5, 2.85, -2.89); nameSign.userData.noPick = true; g.add(nameSign);
   const fn = label(n + 'F', { w: 1.0, h: 0.56, bg: 'rgba(0,0,0,0)', fg: '#ffffff', size: 110, emissive: true }); fn.position.set(-2.4, 2.85, -2.89); fn.userData.noPick = true; g.add(fn);
   B('brand', 5.4, 0.02, 1.7, 0, 0.02, -2.05); B('gold', 5.5, 0.022, 0.04, 0, 0.023, -2.9); B('gold', 5.5, 0.022, 0.04, 0, 0.023, -1.2); B('gold', 0.04, 0.022, 1.7, -2.75, 0.023, -2.05); B('gold', 0.04, 0.022, 1.7, 2.75, 0.023, -2.05);
-  bigPlant(-3.5, -2.45); bigPlant(3.5, -2.45); lightBar(0, -2, 3.6); lightBar(0, 0.3, 3.6); pool(0, -1.8, 6, 3.4);
+  if (![3, 4, 6, 8, 9].includes(n)) bigPlant(-3.5, -2.45); bigPlant(3.5, -2.45); // 2단계: 서쪽 유리방이 있는 층은 서쪽 큰 화분(지름 약 2.5m)이 코어 옆 1m 통로(회의실 A 가는 유일한 길)를 막아 뺌 lightBar(0, -2, 3.6); lightBar(0, 0.3, 3.6); pool(0, -1.8, 6, 3.4);
   B('paint', 1.3, 0.016, 8.2, 0.2, 0.017, 3.1, { c: brandDark });
 
   /* ── 창가 오픈 사무실: 줄 A(창가 6묶음) · 줄 B(서쪽 묶음 + 실장·팀장 자리) ── */
@@ -231,7 +231,8 @@ export function buildOfficeFloor(n) {
   const unitsN = UNITS[n] || [];
   cxs.forEach((cx, i) => { cluster(cx, ZA); if (i === 0 && unitsN[0]) hang.push([unitsN[0], cx]); if (i === 3 && unitsN[1]) hang.push([unitsN[1], cx]); });
   const bN = hi ? 3 : 1;
-  for (let i = 0; i < bN; i++) cluster(cxs[i], ZB);
+  // 2단계: 서쪽 유리방이 있는 층은 줄 B 가운데 묶음(x −6.5)이 기둥(−8, 4)·유리방 남벽과 함께 서쪽 사무실로 가는 길을 모두 막아 뺀다
+  for (let i = 0; i < bN; i++) if (!(i === 1 && [3, 4, 6, 8, 9].includes(n))) cluster(cxs[i], ZB);
   [4.6, 7.6, 10.6].forEach((x) => mgrDesk(x, ZB));
   hang.forEach(([t, x]) => sign(t, Math.max(1.4, t.length * 0.28 + 0.6), 0.3, x, 1.95, ZA - 1.5, 0, { fg: '#F4F3EF' }));
   [-11.2, -5.2, 0.2, 5.7, 11.2].forEach((x) => plant(x, 7.4, 1)); plant(-11.3, 3.9, 0.8); plant(11.3, 3.9, 0.8);
@@ -247,7 +248,7 @@ export function buildOfficeFloor(n) {
   sign('회의실 A', 1.1, 0.26, -5.96, 2.45, -5.55, Math.PI / 2, { rods: false });
 
   /* ── 회의실 B (x 3~8, z −8~−4.5): 4인 원형 · 화이트보드 · 유리벽, 문은 남쪽 ── */
-  glassWall('x', -4.5, 3, 8, [6.0, 7.0]); glassWall('z', 8, -8, -4.5);
+  glassWall('x', -4.5, 3, 8); glassWall('z', 8, -8, -4.5, [-7.05, -6.05]); // 2단계: 남쪽 문 앞이 집중 부스 뒷벽(z −4.4)이라 막혀 있어 문을 동쪽(탕비실 쪽)으로
   B('paint', 3.6, 0.016, 2.8, 5.5, 0.017, -6.2, { c: '#4A423B' });
   CYn('wood', 0.85, 0.85, 0.06, 5.5, 0.72, -6.2, null, 20); CYn('white', 0.75, 0.75, 0.012, 5.5, 0.755, -6.2, null, 20); CYn('dark', 0.07, 0.07, 0.68, 5.5, 0.36, -6.2); CYn('dark', 0.36, 0.36, 0.04, 5.5, 0.03, -6.2, null, 12);
   for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + Math.PI / 4, x = 5.5 + Math.sin(a) * 1.15, z = -6.2 + Math.cos(a) * 1.15, ry = a + Math.PI; chair(x, z, ry); seats.push({ x, z, ry, meetB: true }); }
@@ -274,10 +275,10 @@ export function buildOfficeFloor(n) {
   CYn('paint', 0.07, 0.06, 0.12, 9.6, 0.99, -7.4, { c: '#E5584A' }, 8); CYn('paint', 0.07, 0.06, 0.12, 9.75, 0.99, -7.35, { c: '#F4F1E8' }, 8);
   B('steel', 0.8, 1.9, 0.75, 11.42, 0.95, -6.5); B('gold', 0.03, 0.55, 0.03, 11.02, 1.2, -6.2);
   B('white', 0.36, 1.0, 0.36, 8.45, 0.5, -7.3); B('paint', 0.3, 0.3, 0.3, 8.45, 1.15, -7.3, { c: '#8FD0F0' });
-  B('paint', 2.3, 0.4, 0.9, 10, 0.2, -3.6, { c: '#6B7C8F' }); B('paint', 2.3, 0.5, 0.2, 10, 0.55, -3.1, { c: '#586879' }); for (const sx of [-1, 1]) B('paint', 0.2, 0.3, 0.9, 10 + sx * 1.15, 0.35, -3.6, { c: '#586879' });
+  B('paint', 2.3, 0.4, 0.9, 10.35, 0.2, -3.6, { c: '#6B7C8F' }); B('paint', 2.3, 0.5, 0.2, 10.35, 0.55, -3.1, { c: '#586879' }); for (const sx of [-1, 1]) B('paint', 0.2, 0.3, 0.9, 10.35 + sx * 1.15, 0.35, -3.6, { c: '#586879' }); // 2단계: 소파·탁자를 동쪽으로 0.35m(탕비실 서쪽 입구 0.75→1.1m)
   B('paint', 3.2, 0.016, 2.6, 10, 0.017, -4.3, { c: '#6B5B4A' }); CYn('wood', 0.5, 0.5, 0.05, 10, 0.4, -4.75, null, 14); CYn('dark', 0.05, 0.05, 0.38, 10, 0.2, -4.75);
-  CYn('wood', 0.38, 0.38, 0.05, 9.0, 0.95, -5.9, null, 14); CYn('dark', 0.04, 0.04, 0.93, 9.0, 0.48, -5.9); [8.5, 9.5].forEach((sx) => { CYn('paint', 0.2, 0.2, 0.06, sx, 0.6, -5.4, { c: '#E5584A' }, 10); CYn('dark', 0.025, 0.025, 0.58, sx, 0.3, -5.4); });
-  plant(11.3, -2.9, 1.1); plant(8.5, -3.0, 0.7); lightBar(10, -3.8, 2.2); lightBar(10, -6.8, 2.6); pool(10, -4.2, 4.2, 3.4);
+  CYn('wood', 0.38, 0.38, 0.05, 10.3, 0.95, -6.05, null, 14); CYn('dark', 0.04, 0.04, 0.93, 10.3, 0.48, -6.05); [9.8, 10.8].forEach((sx) => { CYn('paint', 0.2, 0.2, 0.06, sx, 0.6, -5.55, { c: '#E5584A' }, 10); CYn('dark', 0.025, 0.025, 0.58, sx, 0.3, -5.55); }); // 2단계: 높은 탁자·의자를 동쪽으로(회의실 B 새 문 → 탕비실 → 사무실 통로 확보)
+  plant(11.4, -5.0, 1.1); // 2단계: 탕비실 입구 양쪽을 막던 화분 2개 → 안쪽 동쪽 벽 1개 lightBar(10, -3.8, 2.2); lightBar(10, -6.8, 2.6); pool(10, -4.2, 4.2, 3.4);
   sign('탕비실 · 라운지', 1.7, 0.26, 10, 2.6, -2.6, 0, { rods: false });
 
   /* ── 층별 특색 구역 (§2-5·§2-7-1) ── */
@@ -290,7 +291,7 @@ export function buildOfficeFloor(n) {
   const WZ = (room) => zones.push({ room, x: -8, z: -0.5, w: 8, d: 3 });
   const EZ = (room) => zones.push({ room, x: 8, z: -0.5, w: 8, d: 3 });
   if (n === 3) { // 서버룸: 유리방 안 랙 6 + 깜빡이는 불빛
-    glassWall('x', -2, -12, -4); glassWall('x', 1, -12, -4, [-6.6, -5.6]); glassWall('z', -4, -2, 1, [0.1, 0.9]);
+    glassWall('x', -2, -12, -4); glassWall('x', 1, -12, -4, [-6.6, -5.6]); glassWall('z', -4, -2, 1, [-0.35, 0.95]); // 2단계: 문 0.8→1.3m(걸어서 통과)
     B('paint', 8, 0.02, 3, -8, 0.03, -0.5, { c: '#2A2F38' });
     for (let i = 0; i < 6; i++) {
       const x = -11.1 + i * 1.15; B('rack', 0.78, 2.15, 0.9, x, 1.075, -0.95); B('paint', 0.7, 2.0, 0.03, x, 1.08, -0.485, { c: '#15181D' });
@@ -306,7 +307,7 @@ export function buildOfficeFloor(n) {
     for (let i = 0; i < 16; i++) { const w = 0.35 + r() * 0.45, h = 0.3 + r() * 0.4, z = -5.4 + (r() - 0.5) * 3.0, y = 1.55 + (r() - 0.5) * 1.2; B('paint', 0.012, h, w, -3.13, y, z, { c: nc[i % 7], rx: (r() - 0.5) * 0.1 }); B('paint', 0.02, 0.05, 0.05, -3.145, y + h / 2 - 0.05, z, { c: '#E5584A' }); }
     const ps = label('디자인 시안 보드', { w: 2.2, h: 0.3, bg: '#15171C', fg: '#E8C777', size: 52, emissive: true }); ps.position.set(-3.16, 2.75, -5.4); ps.rotation.y = -Math.PI / 2; ps.userData.noPick = true; g.add(ps);
     zones.push({ room: '디자인 핀 보드', x: -4.2, z: -5.4, w: 2.4, d: 4 });
-    glassWall('x', -2, -12, -4); glassWall('x', 1, -12, -4, [-6.6, -5.6]); glassWall('z', -4, -2, 1, [0.1, 0.9]);
+    glassWall('x', -2, -12, -4); glassWall('x', 1, -12, -4, [-6.6, -5.6]); glassWall('z', -4, -2, 1, [-0.35, 0.95]); // 2단계: 문 0.8→1.3m(걸어서 통과)
     westZ(); B('dark', 7.4, 2.4, 0.06, -8, 1.45, -1.92);
     for (let row = 0; row < 3; row++) { B('woodDark', 7.2, 0.04, 0.24, -8, 0.95 + row * 0.55, -1.8); for (let c = 0; c < 14; c++) { const x = -11.3 + c * 0.5; B('paint', 0.14, 0.26, 0.02, x, 1.1 + row * 0.55, -1.8, { c: '#1A1C22', rx: -0.12 }); bt.pln('scr' + ((c + row) % 3), 0.115, 0.22, x, 1.1 + row * 0.55, -1.788, { rx: -0.12 }); } }
     table(-8, 0.1, 3.0, 0.8); chair(-8.7, 0.85, Math.PI); chair(-7.3, 0.85, Math.PI); B('dark', 0.34, 0.015, 0.24, -8.6, 0.76, 0.05); bt.pln('scr1', 0.2, 0.16, -8.6, 0.78, 0.05, { rx: -1.2 });

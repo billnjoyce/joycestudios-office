@@ -5,6 +5,7 @@
 // 실내 가구는 넣지 않는다(floors/*.js 담당).
 // 그리기 호출 최소화: 층마다 반복되는 부품은 모두 InstancedMesh 하나에 「층 오름차순」으로 넣고,
 // 단면 보기(setCutaway)는 mesh.count 를 줄여서 위층을 숨긴다(재생성 없음).
+import { roundedBox } from './lib/geo.js';
 import { THREE, W, D, SLAB, floorY, floorH, TOP, FLOORS, Q, mat, MAT, label, onFrame, ENV } from './core.js';
 
 const HX = W / 2, HZ = D / 2;            // 12, 8
@@ -19,8 +20,8 @@ const ROT_Y90 = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 
 
 // 층별 인스턴스 묶음: add(floor, ...) 로 모은 뒤 층 순서로 정렬해 InstancedMesh 하나로 만든다.
 class Stack {
-  constructor(geo, material, { shadow = true, receive = true, color = false } = {}) {
-    this.geo = geo; this.mat = material; this.items = []; this.shadow = shadow; this.receive = receive; this.useColor = color;
+  constructor(geo, material, { shadow = true, receive = true, color = false, bevel = null, maxSeg = 3 } = {}) {
+    this.geo = geo; this.mat = material; this.items = []; this.shadow = shadow; this.receive = receive; this.useColor = color; this.bevel = bevel; this.maxSeg = maxSeg;
   }
   // 상자 하나: 가운데 (x,y,z), 크기 (sx,sy,sz). rot 는 선택(쿼터니언).
   add(floor, x, y, z, sx, sy, sz, color = null, rot = null) {
@@ -29,6 +30,7 @@ class Stack {
   build(parent, name) {
     if (!this.items.length) return null;
     this.items.sort((a, b) => a.floor - b.floor);
+    if (this.bevel && BEVEL.seg > 0) return this.buildBevel(parent, name);
     const n = this.items.length;
     const mesh = new THREE.InstancedMesh(this.geo, this.mat, n);
     mesh.name = name;
@@ -50,17 +52,39 @@ class Stack {
     return mesh;
   }
   // 층 하나의 인스턴스 색에 배율 m 을 곱한다(원래 색 기준, 누적 안 됨). 조명 켜기/끄기용.
+  // 2단계 ④: 모서리 둥근(베벨) 판 — 크기별로 실제 치수 지오메트리를 만들어 늘림 없이 인스턴스(배율 1). 크기 묶음마다 메시 1개.
+  buildBevel(parent, name) {
+    const groups = new Map();
+    for (const it of this.items) { const k = `${it.sx.toFixed(3)}|${it.sy.toFixed(3)}|${it.sz.toFixed(3)}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(it); }
+    this.subs = [];
+    for (const list of groups.values()) {
+      const it0 = list[0], r = Math.min(this.bevel, it0.sx * 0.3, it0.sy * 0.3, it0.sz * 0.3);
+      const geo = r > 0.004 ? roundedBox(it0.sx, it0.sy, it0.sz, r, Math.min(BEVEL.seg, this.maxSeg)) : new THREE.BoxGeometry(it0.sx, it0.sy, it0.sz); // 부품별 분할 상한(maxSeg): 12/29 삼각형 측정 뒤 조정
+      const mesh = new THREE.InstancedMesh(geo, this.mat, list.length); mesh.name = name;
+      list.forEach((it, i) => { _p.set(it.x, it.y, it.z); _s.set(1, 1, 1); _m.compose(_p, it.rot || _q.identity(), _s); mesh.setMatrixAt(i, _m); if (this.useColor) mesh.setColorAt(i, _c.set(it.color || '#ffffff')); });
+      mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.castShadow = this.shadow && Q.level === 'high'; mesh.receiveShadow = this.receive; mesh.frustumCulled = false;
+      const cum = new Array(13).fill(0); for (let k = 0; k <= 12; k++) cum[k] = list.filter((q) => q.floor <= k).length;
+      parent.add(mesh); this.subs.push({ mesh, list, cum, total: list.length });
+    }
+    this.mesh = this.subs[0].mesh; this.total = this.items.length;
+    return this.mesh;
+  }
   scaleFloor(floor, m, min = 0) {
+    if (this.subs) { const k = Math.max(min, m); for (const sb of this.subs) { if (!sb.mesh.instanceColor) continue; sb.list.forEach((it, i) => { if (it.floor === floor) sb.mesh.setColorAt(i, _c.set(it.color || '#ffffff').multiplyScalar(k)); }); sb.mesh.instanceColor.needsUpdate = true; } return; }
     if (!this.mesh || !this.mesh.instanceColor) return;
     const k = Math.max(min, m);
     this.items.forEach((it, i) => { if (it.floor === floor) this.mesh.setColorAt(i, _c.set(it.color || '#ffffff').multiplyScalar(k)); });
     this.mesh.instanceColor.needsUpdate = true;
   }
   // 층 ≤ k 만 보이기. k == null → 전부.
-  show(k) { if (this.mesh) this.mesh.count = k == null ? this.total : this.cum[Math.max(0, Math.min(12, k))]; }
+  show(k) { if (this.subs) { for (const sb of this.subs) sb.mesh.count = k == null ? sb.total : sb.cum[Math.max(0, Math.min(12, k))]; return; } if (this.mesh) this.mesh.count = k == null ? this.total : this.cum[Math.max(0, Math.min(12, k))]; }
 }
 
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
+// 둥근 모서리 상자(직접 구현, three RoundedBox 와 같은 방식): 격자를 모서리 r 안쪽에 몰아 두고 안쪽 상자에서 r 만큼 밀어낸다.
+// 기기 단계: PC 상 = 분할 3, 모바일 = 1(모따기), 안전 모드 = 0(베벨 없음 = 기존 unitBox).
+const BEVEL = { get seg() { return Q.safe ? 0 : Q.level === 'high' ? 3 : Q.mobile ? 1 : 0; } };
 
 // 인스턴스 색이 발광에도 곱해지게(천장 불빛 층마다·칸마다 조금씩 다르게)
 function emissiveFollowsInstanceColor(m) {
@@ -179,15 +203,17 @@ export function buildBuilding(scene) {
   const deckM = MAT.woodDark;
 
   // ── 묶음
-  const slabs = new Stack(unitBox, slabM);
-  const bands = new Stack(unitBox, darkM);
-  const cols = new Stack(unitBox, stoneM);
-  const core = new Stack(unitBox, stoneM);
-  const doors = new Stack(unitBox, doorM, { color: true });
+  const slabs = new Stack(unitBox, slabM, { bevel: 0.06 });
+  const bands = new Stack(unitBox, darkM, { bevel: low ? 0 : 0.02, maxSeg: 1 });
+  const cols = new Stack(unitBox, stoneM, { bevel: 0.05 });
+  const core = new Stack(unitBox, stoneM, { bevel: 0.04, maxSeg: 2 });
+  const doors = new Stack(unitBox, doorM, { color: true, bevel: low ? 0 : 0.015, maxSeg: 1 });
   const glass = new Stack(unitBox, glassM, { shadow: false, receive: false });
   const glassS = new Stack(unitBox, glassM, { shadow: false, receive: false });   // 남쪽 면(단면 때 그 층만 숨김)
-  const fins = new Stack(unitBox, finM, { color: true });
-  const finsS = new Stack(unitBox, finM, { color: true });
+  const fins = new Stack(unitBox, finM, { color: true, bevel: low ? 0 : 0.03, maxSeg: 1 });
+  const finsS = new Stack(unitBox, finM, { color: true, bevel: low ? 0 : 0.03, maxSeg: 1 });
+  // 2단계 ④: 창틀(유리 위·아래 테두리 + 1.5m 마다 가는 세로 멀리언) — PC 상·모바일 중, 안전 모드는 없음
+  const frames = new Stack(unitBox, darkM), framesS = new Stack(unitBox, darkM); // 가는 창틀은 베벨 없이(보이지 않는 분할 절약)
   const ceil = new Stack(unitBox, ceilM, { shadow: false, color: true });
   const lightBand = new Stack(unitBox, bandM, { shadow: false, receive: false, color: true });
   // 층 띠 아래 간접광 라인(외관, 따뜻한 흰빛). 낮엔 옅은 선, 밤엔 발광.
@@ -251,6 +277,16 @@ export function buildBuilding(scene) {
     const zA = -HZ, zB = south, zl = zB - zA;
     glass.add(n, HX - 0.02, gy, (zA + zB) / 2, g, hIn, zl);
     glass.add(n, -HX + 0.02, gy, (zA + zB) / 2, g, hIn, zl);
+    if (!Q.safe) { // 창틀: 유리 바깥 0.045m, 아래(문턱)·위(상인방) 0.07 + 2~9층 가로대 + 3~9층 1.5m 세로 멀리언(PC)
+      const ft = 0.07, fo = 0.045, yb = yIn + ft / 2, yt = yT - ft / 2 - 0.02;
+      for (const y of [yb, yt]) {
+        framesS.add(n, 0, y, south + fo, W, ft, 0.06);
+        frames.add(n, (-HX + CORE.x0) / 2, y, -HZ - fo, CORE.x0 + HX, ft, 0.06); frames.add(n, (HX + CORE.x1) / 2, y, -HZ - fo, HX - CORE.x1, ft, 0.06);
+        frames.add(n, HX + fo, y, (zA + zB) / 2, 0.06, ft, zl); frames.add(n, -HX - fo, y, (zA + zB) / 2, 0.06, ft, zl);
+      }
+      if (n >= 2 && n <= 9) { const ty = yIn + hIn * 0.78; framesS.add(n, 0, ty, south + fo, W, 0.04, 0.05); frames.add(n, HX + fo, ty, (zA + zB) / 2, 0.05, 0.04, zl); frames.add(n, -HX - fo, ty, (zA + zB) / 2, 0.05, 0.04, zl); }
+      if (!low && n >= 3 && n <= 9) for (let x = -HX + 0.75; x < HX; x += 1.5) { framesS.add(n, x, gy, south + fo, 0.05, hIn - 0.1, 0.05); if (x < CORE.x0 - 0.1 || x > CORE.x1 + 0.1) frames.add(n, x, gy, -HZ - fo, 0.05, hIn - 0.1, 0.05); }
+    }
 
     // 핀·멀리언·루버
     if (n >= 3 && n <= 9) {
@@ -530,6 +566,7 @@ export function buildBuilding(scene) {
   slabs.build(group, 'slabs'); bands.build(group, 'floorBands'); cols.build(group, 'columns');
   core.build(group, 'core'); doors.build(group, 'coreDoors');
   fins.build(group, 'fins'); finsS.build(group, 'finsSouth');
+  frames.build(group, 'windowFrames'); framesS.build(group, 'windowFramesSouth');
   ceil.build(group, 'ceilings'); lightBand.build(group, 'deptLightBands'); cove.build(group, 'coveLines');
   const glowMesh = glow.build(group, 'nightGlow'), glowSMesh = glowS.build(group, 'nightGlowSouth');
   [glowMesh, glowSMesh].forEach((m) => { if (m) { m.renderOrder = 0; m.visible = false; } });
@@ -621,17 +658,17 @@ export function buildBuilding(scene) {
 
   // ── 단면 보기: n층보다 위를 숨기고 n층 남쪽 유리·핀을 걷어낸다. null 이면 전부.
   // (대표 21:1x 지시로 main.js 는 이제 setCutaway(null) 만 부른다. 함수는 남겨 둔다.)
-  const perFloor = [slabs, bands, cols, core, doors, fins, glass, lightBand, glow, cove];
+  const perFloor = [slabs, bands, cols, core, doors, fins, frames, glass, lightBand, glow, cove];
   function setCutaway(n) {
     if (n == null) {
-      perFloor.forEach((s) => s.show(null)); glassS.show(null); glowS.show(null); finsS.show(null); ceil.show(null);
+      perFloor.forEach((s) => s.show(null)); glassS.show(null); glowS.show(null); finsS.show(null); framesS.show(null); ceil.show(null);
       roof.visible = true; lv10.visible = true; rings.show(null); bridges.show(null);
       shaft.scale.y = shaftH; railGroup.scale.y = 1; capTop.visible = true; maxFloor = 10;
       return;
     }
     n = Math.max(1, Math.min(10, Math.round(n)));
     perFloor.forEach((s) => s.show(n));
-    glassS.show(n - 1); finsS.show(n - 1); glowS.show(n - 1);
+    glassS.show(n - 1); finsS.show(n - 1); framesS.show(n - 1); glowS.show(n - 1);
     ceil.show(n - 1);                       // n층 천장은 위에서 내려다보는 데 방해 → 숨김
     roof.visible = false; lv10.visible = n >= 10;
     rings.show(n); bridges.show(n);
